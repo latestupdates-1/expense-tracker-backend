@@ -23,7 +23,7 @@ lerna-debug.log*
 .temp
 .tmp
 
-/generated/prisma
+/src/generated/prisma
 .agents/
 .claude
 .windsurf
