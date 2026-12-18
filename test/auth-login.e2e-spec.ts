@@ -71,7 +71,15 @@ describe('Auth login and JWT issuance (e2e)', () => {
   let jwtService: JwtService;
   let allowedOrigin: string;
   let expectedExpiresInSeconds: number;
-  let seededUser: { id: string; name: string; email: string };
+  let seededUser: {
+    id: string;
+    name: string;
+    email: string;
+    currency: string | null;
+    countryCode: string | null;
+    dateFormat: string;
+    onboardingCompleted: boolean;
+  };
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -103,7 +111,15 @@ describe('Auth login and JWT issuance (e2e)', () => {
         email: TEST_EMAIL,
         password: await hash(TEST_PASSWORD, PASSWORD_HASH_OPTIONS),
       },
-      select: { id: true, name: true, email: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        currency: true,
+        countryCode: true,
+        dateFormat: true,
+        onboardingCompleted: true,
+      },
     });
   });
 
@@ -133,13 +149,21 @@ describe('Auth login and JWT issuance (e2e)', () => {
             id: seededUser.id,
             name: seededUser.name,
             email: TEST_EMAIL,
+            currency: null,
+            countryCode: null,
+            dateFormat: 'DD_MM_YYYY',
+            onboardingCompleted: false,
           },
         },
       });
       expect(Object.keys(response.body.data.user).sort()).toEqual([
+        'countryCode',
+        'currency',
+        'dateFormat',
         'email',
         'id',
         'name',
+        'onboardingCompleted',
       ]);
       expect(response.body).not.toHaveProperty('accessToken');
       expect(response.body).not.toHaveProperty('token');

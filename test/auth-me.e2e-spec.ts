@@ -51,7 +51,15 @@ describe('GET /auth/me and CurrentUser (e2e)', () => {
   let prisma: PrismaService;
   let jwtService: JwtService;
   let jwtSecret: string;
-  let primaryUser: { id: string; name: string; email: string };
+  let primaryUser: {
+    id: string;
+    name: string;
+    email: string;
+    currency: string | null;
+    countryCode: string | null;
+    dateFormat: string;
+    onboardingCompleted: boolean;
+  };
   let deletedUser: { id: string; name: string; email: string };
 
   const loginCookie = async (email: string): Promise<string> => {
@@ -86,7 +94,15 @@ describe('GET /auth/me and CurrentUser (e2e)', () => {
         email: primaryEmail,
         password: passwordHash,
       },
-      select: { id: true, name: true, email: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        currency: true,
+        countryCode: true,
+        dateFormat: true,
+        onboardingCompleted: true,
+      },
     });
     deletedUser = await prisma.user.create({
       data: {
@@ -120,9 +136,13 @@ describe('GET /auth/me and CurrentUser (e2e)', () => {
         data: { user: primaryUser },
       });
       expect(Object.keys(response.body.data.user).sort()).toEqual([
+        'countryCode',
+        'currency',
+        'dateFormat',
         'email',
         'id',
         'name',
+        'onboardingCompleted',
       ]);
       expect(response.text).not.toMatch(/password|\$argon2id\$/i);
       expect(response.text).not.toContain(TEST_PASSWORD);

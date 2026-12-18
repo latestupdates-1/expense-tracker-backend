@@ -32,7 +32,7 @@ describe('Swagger (e2e)', () => {
       version: '1.0',
     });
     expect(response.body.tags.map((tag: { name: string }) => tag.name)).toEqual(
-      ['Auth', 'Users', 'Categories', 'Transactions', 'Dashboard'],
+      ['Auth', 'Users', 'Onboarding', 'Categories', 'Transactions', 'Dashboard'],
     );
     expect(response.body.components.securitySchemes.cookieAuth).toMatchObject({
       type: 'apiKey',
@@ -105,6 +105,10 @@ describe('Swagger (e2e)', () => {
       'id',
       'name',
       'email',
+      'currency',
+      'countryCode',
+      'dateFormat',
+      'onboardingCompleted',
     ]);
     expect(schemas.LoginUserResponseDto.properties).not.toHaveProperty(
       'password',
@@ -115,7 +119,13 @@ describe('Swagger (e2e)', () => {
       'id',
       'name',
       'email',
+      'currency',
+      'countryCode',
+      'dateFormat',
+      'onboardingCompleted',
     ]);
+    expect(schemas).toHaveProperty('UpdatePreferencesDto');
+    expect(schemas).toHaveProperty('CompleteOnboardingDto');
     expect(schemas.CurrentUserDto.properties).not.toHaveProperty('password');
     expect(schemas.CurrentUserDto.properties).not.toHaveProperty('sub');
     expect(schemas).toHaveProperty('CreateCategoryDto');
@@ -454,8 +464,10 @@ describe('Swagger (e2e)', () => {
       '/api/v1/dashboard/monthly',
       '/api/v1/dashboard/recent',
       '/api/v1/dashboard/summary',
+      '/api/v1/onboarding/complete',
       '/api/v1/transactions',
       '/api/v1/transactions/{id}',
+      '/api/v1/users/me/preferences',
     ]);
 
     const createCategory = response.body.paths['/api/v1/categories'].post;
