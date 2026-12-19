@@ -1,7 +1,12 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, TransactionType } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
+  BULK_CATEGORY_NOT_FOUND_MESSAGE,
   CATEGORY_ALREADY_EXISTS_MESSAGE,
   CATEGORY_NOT_FOUND_MESSAGE,
   CATEGORY_TYPE_IN_USE_MESSAGE,
@@ -512,6 +517,70 @@ describe('CategoriesService', () => {
         message: CATEGORY_NOT_FOUND_MESSAGE,
         status: 404,
       });
+    });
+  });
+
+  describe('removeBulk', () => {
+    const secondId = '7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+
+    it('deletes all selected categories for the user in one transaction', async () => {
+      prisma.category.deleteMany.mockResolvedValue({ count: 2 });
+
+      const result = await service.removeBulk(userId, [categoryId, secondId]);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.category.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: [categoryId, secondId] }, userId },
+      });
+      expect(result).toEqual({ deletedCount: 2 });
+    });
+
+    it('counts duplicate IDs once', async () => {
+      prisma.category.deleteMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.removeBulk(userId, [categoryId, categoryId]);
+
+      expect(prisma.category.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: [categoryId] }, userId },
+      });
+      expect(result).toEqual({ deletedCount: 1 });
+    });
+
+    it('returns 404 and deletes nothing when any category is missing or owned by another user', async () => {
+      prisma.category.deleteMany.mockResolvedValue({ count: 1 });
+
+      const error = await service
+        .removeBulk(userId, [categoryId, secondId])
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect(error).toMatchObject({
+        message: BULK_CATEGORY_NOT_FOUND_MESSAGE,
+        status: 404,
+      });
+    });
+
+    it('rejects an empty list without touching the database', async () => {
+      const error = await service
+        .removeBulk(userId, [])
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects more than 100 IDs without touching the database', async () => {
+      const ids = Array.from(
+        { length: 101 },
+        (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      );
+
+      const error = await service
+        .removeBulk(userId, ids)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 });

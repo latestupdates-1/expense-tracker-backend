@@ -1,8 +1,14 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  BULK_DELETE_EMPTY_MESSAGE,
+  BULK_DELETE_LIMIT_MESSAGE,
+  BULK_DELETE_MAX_IDS,
+} from '../common/dto/bulk-delete.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CategoryDto } from './dto/category-response.dto.js';
@@ -23,6 +29,8 @@ export const CATEGORY_ALREADY_EXISTS_MESSAGE = 'Category already exists';
 export const CATEGORY_NOT_FOUND_MESSAGE = 'Category not found';
 export const CATEGORY_TYPE_IN_USE_MESSAGE =
   'Category type cannot be changed while transactions reference this category';
+export const BULK_CATEGORY_NOT_FOUND_MESSAGE =
+  'One or more categories were not found';
 
 export interface CategoryResult {
   category: CategoryDto;
@@ -30,6 +38,10 @@ export interface CategoryResult {
 
 export interface CategoryListResult {
   categories: CategoryDto[];
+}
+
+export interface BulkDeleteResult {
+  deletedCount: number;
 }
 
 /**
@@ -203,5 +215,37 @@ export class CategoriesService {
     }
 
     return {};
+  }
+
+  /**
+   * Deletes several categories in one atomic database transaction. Linked
+   * transactions are preserved by the foreign key and become uncategorized.
+   *
+   * If any ID is missing or belongs to another user, the count does not match
+   * and the thrown 404 rolls the whole transaction back, so nothing is deleted.
+   */
+  async removeBulk(userId: string, ids: string[]): Promise<BulkDeleteResult> {
+    const uniqueIds = [...new Set(ids)];
+
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException(BULK_DELETE_EMPTY_MESSAGE);
+    }
+    if (uniqueIds.length > BULK_DELETE_MAX_IDS) {
+      throw new BadRequestException(BULK_DELETE_LIMIT_MESSAGE);
+    }
+
+    const deletedCount = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.category.deleteMany({
+        where: { id: { in: uniqueIds }, userId },
+      });
+
+      if (count !== uniqueIds.length) {
+        throw new NotFoundException(BULK_CATEGORY_NOT_FOUND_MESSAGE);
+      }
+
+      return count;
+    });
+
+    return { deletedCount };
   }
 }

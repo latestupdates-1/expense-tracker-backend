@@ -22,6 +22,7 @@ import {
 } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { BulkDeleteDto } from '../common/dto/bulk-delete.dto.js';
 import { ResponseMessage } from '../common/decorators/response-message.decorator.js';
 import {
   ApiStandardErrors,
@@ -29,7 +30,11 @@ import {
 } from '../common/swagger/api-responses.js';
 import { SWAGGER_COOKIE_AUTH } from '../config/swagger.config.js';
 import { TransactionType } from '../generated/prisma/client.js';
-import { CategoriesService } from './categories.service.js';
+import {
+  BULK_CATEGORY_NOT_FOUND_MESSAGE,
+  CategoriesService,
+  type BulkDeleteResult,
+} from './categories.service.js';
 import {
   CategoryListResponseDto,
   CategoryResponseDto,
@@ -149,6 +154,38 @@ export class CategoriesController {
     @Body() dto: UpdateCategoryDto,
   ) {
     return this.categoriesService.update(userId, id, dto);
+  }
+
+  @Delete('bulk')
+  @HttpCode(HttpStatus.OK)
+  @ResponseMessage((data) => {
+    const { deletedCount } = data as BulkDeleteResult;
+    return `${deletedCount} ${deletedCount === 1 ? 'category' : 'categories'} deleted`;
+  })
+  @ApiOperation({
+    summary: 'Delete multiple categories atomically',
+    description:
+      'Deletes 1 to 100 categories owned by the authenticated user in one atomic database transaction. Linked transactions are preserved and become uncategorized. If any ID is missing or belongs to another user, the request returns 404 and no category is deleted. Duplicate IDs are counted once. Responds with 200 and the number of deleted categories.',
+  })
+  @ApiBody({ type: BulkDeleteDto })
+  @ApiSuccessResponse({
+    status: HttpStatus.OK,
+    message: '2 categories deleted',
+    example: { deletedCount: 2 },
+  })
+  @ApiStandardErrors(400, 401, 404, 500, {
+    400: {
+      description: 'Validation failed, empty list, or limit exceeded',
+      errors: [{ field: 'ids', message: 'Add at least one ID.' }],
+    },
+    404: {
+      description:
+        'One or more categories were not found or do not belong to the authenticated user; nothing was deleted',
+      message: BULK_CATEGORY_NOT_FOUND_MESSAGE,
+    },
+  })
+  removeBulk(@CurrentUser('id') userId: string, @Body() dto: BulkDeleteDto) {
+    return this.categoriesService.removeBulk(userId, dto.ids);
   }
 
   @Delete(':id')
