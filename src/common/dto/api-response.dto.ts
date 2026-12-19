@@ -46,6 +46,14 @@ export class ApiErrorResponseDto {
     example: 'NO_DATA',
   })
   code?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Machine-readable error details for auth endpoints, such as code, attemptsRemaining or retryAfterSeconds',
+    type: Object,
+    example: { code: 'OTP_INVALID', attemptsRemaining: 3 },
+  })
+  data?: Record<string, unknown>;
 }
 
 export class ApiSuccessResponseDto {

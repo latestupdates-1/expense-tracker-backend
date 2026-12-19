@@ -492,11 +492,15 @@ describe('Swagger (e2e)', () => {
     );
 
     expect(Object.keys(response.body.paths).sort()).toEqual([
+      '/api/v1/auth/forgot-password',
       '/api/v1/auth/login',
+      '/api/v1/auth/login/resend-otp',
+      '/api/v1/auth/login/verify-otp',
       '/api/v1/auth/logout',
       '/api/v1/auth/me',
       '/api/v1/auth/refresh',
       '/api/v1/auth/register',
+      '/api/v1/auth/reset-password',
       '/api/v1/categories',
       '/api/v1/categories/bulk',
       '/api/v1/categories/{id}',
@@ -1581,7 +1585,9 @@ describe('Swagger (e2e)', () => {
       '200',
       '400',
       '401',
+      '429',
       '500',
+      '503',
     ]);
     expect(
       login.responses['200'].content['application/json'].example,
@@ -1599,6 +1605,55 @@ describe('Swagger (e2e)', () => {
       success: false,
       message: 'Invalid email or password',
     });
+
+    const verifyOtp =
+      response.body.paths['/api/v1/auth/login/verify-otp'].post;
+    expect(verifyOtp.tags).toEqual(['Auth']);
+    expect(verifyOtp.security).toBeUndefined();
+    expect(verifyOtp.requestBody.content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/VerifyOtpDto',
+    });
+    expect(Object.keys(verifyOtp.responses).sort()).toEqual([
+      '200',
+      '400',
+      '401',
+      '429',
+      '500',
+    ]);
+
+    const resendOtp = response.body.paths['/api/v1/auth/login/resend-otp'].post;
+    expect(resendOtp.tags).toEqual(['Auth']);
+    expect(Object.keys(resendOtp.responses).sort()).toEqual([
+      '200',
+      '401',
+      '429',
+      '500',
+      '503',
+    ]);
+
+    const forgotPassword =
+      response.body.paths['/api/v1/auth/forgot-password'].post;
+    expect(forgotPassword.requestBody.content['application/json'].schema).toEqual(
+      { $ref: '#/components/schemas/ForgotPasswordDto' },
+    );
+    expect(Object.keys(forgotPassword.responses).sort()).toEqual([
+      '200',
+      '400',
+      '429',
+      '500',
+    ]);
+
+    const resetPassword =
+      response.body.paths['/api/v1/auth/reset-password'].post;
+    expect(resetPassword.requestBody.content['application/json'].schema).toEqual(
+      { $ref: '#/components/schemas/ResetPasswordDto' },
+    );
+    expect(Object.keys(resetPassword.responses).sort()).toEqual([
+      '200',
+      '400',
+      '429',
+      '500',
+    ]);
 
     const register = response.body.paths['/api/v1/auth/register'].post;
     expect(register.tags).toEqual(['Auth']);

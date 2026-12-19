@@ -93,6 +93,8 @@ describe('Auth login and JWT issuance (e2e)', () => {
   };
 
   beforeAll(async () => {
+    // Legacy suite covers direct-login mode; OTP flow has its own e2e suite.
+    vi.stubEnv('OTP_REQUIRED', 'false');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule, AuthModule],
       controllers: [TestProtectedController],
@@ -141,6 +143,7 @@ describe('Auth login and JWT issuance (e2e)', () => {
     await prisma.user.deleteMany({
       where: { email: { endsWith: TEST_EMAIL_DOMAIN } },
     });
+    vi.unstubAllEnvs();
     await app.close();
   });
 

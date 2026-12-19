@@ -48,6 +48,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, JWT_STRATEGY_NAME) {
         countryCode: true,
         dateFormat: true,
         onboardingCompleted: true,
+        passwordChangedAt: true,
       },
     });
 
@@ -55,6 +56,26 @@ export class JwtStrategy extends PassportStrategy(Strategy, JWT_STRATEGY_NAME) {
       throw new UnauthorizedException('Authentication required');
     }
 
-    return user;
+    // Access tokens issued before the latest password reset are rejected.
+    // `iat` and passwordChangedAt are compared in whole seconds. Tokens minted
+    // before `iat` existed in the payload have no claim to compare and remain
+    // valid until they expire.
+    if (
+      typeof payload.iat === 'number' &&
+      user.passwordChangedAt &&
+      payload.iat < Math.floor(user.passwordChangedAt.getTime() / 1_000)
+    ) {
+      throw new UnauthorizedException('Authentication required');
+    }
+
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      currency: user.currency,
+      countryCode: user.countryCode,
+      dateFormat: user.dateFormat,
+      onboardingCompleted: user.onboardingCompleted,
+    };
   }
 }

@@ -14,13 +14,15 @@ export type ApiErrorStatus =
   | 409
   | 422
   | 429
-  | 500;
+  | 500
+  | 503;
 
 interface ApiErrorExample {
   description: string;
   message: string;
   errors?: Array<{ index?: number; field: string; message: string }>;
   code?: string;
+  data?: Record<string, unknown>;
 }
 
 export type ApiErrorExampleOverride = Partial<ApiErrorExample>;
@@ -68,6 +70,12 @@ export const API_ERROR_EXAMPLES: Record<ApiErrorStatus, ApiErrorExample> = {
   500: {
     description: 'Unexpected server error',
     message: 'Internal server error',
+  },
+  503: {
+    description: 'Email delivery is temporarily unavailable',
+    message:
+      "We couldn't send your verification code. Please try again in a moment.",
+    code: 'EMAIL_SEND_FAILED',
   },
 };
 
@@ -165,6 +173,7 @@ export function ApiStandardErrors(
       const message = override?.message ?? base.message;
       const errors = override?.errors ?? base.errors;
       const code = override?.code ?? base.code;
+      const data = override?.data ?? base.data;
 
       return ApiResponse({
         status,
@@ -177,6 +186,7 @@ export function ApiStandardErrors(
               message,
               ...(errors ? { errors } : {}),
               ...(code ? { code } : {}),
+              ...(data ? { data } : {}),
             },
           },
         },

@@ -19,9 +19,14 @@ lerna-debug.log*
 .env.test
 .env.production
 
+*.tsbuildinfo
+
 # temp directory
 .temp
 .tmp
+
+# rendered email previews (pnpm email:preview)
+.email-preview
 
 /src/generated/prisma
 .agents/

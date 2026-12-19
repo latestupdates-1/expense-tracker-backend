@@ -8,6 +8,8 @@ import {
   MinLength,
   validateSync,
 } from 'class-validator';
+import { validateAuthEnvironment } from '../auth/auth.config.js';
+import { validateEmailEnvironment } from '../email/email.config.js';
 import { IsSupportedCurrency } from '../users/dto/preference-validators.js';
 import { DURATION_PATTERN } from './duration.js';
 
@@ -88,6 +90,193 @@ export class EnvironmentVariables {
     message: 'BULK_TRANSACTIONS_MAX must be a positive integer',
   })
   BULK_TRANSACTIONS_MAX?: string;
+
+  @IsOptional()
+  @IsIn(['smtp', 'console'], {
+    message: 'EMAIL_TRANSPORT must be one of: smtp, console',
+  })
+  EMAIL_TRANSPORT?: string;
+
+  @IsOptional()
+  @IsString({ message: 'SMTP_HOST must be a string' })
+  SMTP_HOST?: string;
+
+  @IsOptional()
+  @IsPort({ message: 'SMTP_PORT must be a valid port number' })
+  SMTP_PORT?: string;
+
+  @IsOptional()
+  @Matches(/^(true|false)$/i, {
+    message: 'SMTP_SECURE must be true or false',
+  })
+  SMTP_SECURE?: string;
+
+  @IsOptional()
+  @IsString({ message: 'SMTP_USER must be a string' })
+  SMTP_USER?: string;
+
+  @IsOptional()
+  @IsString({ message: 'SMTP_PASS must be a string' })
+  SMTP_PASS?: string;
+
+  // Alias used by the Google app-password setup.
+  @IsOptional()
+  @IsString({ message: 'SMTP_PASSWORD must be a string' })
+  SMTP_PASSWORD?: string;
+
+  @IsOptional()
+  @IsString({ message: 'EMAIL_FROM must be a string' })
+  EMAIL_FROM?: string;
+
+  @IsOptional()
+  @IsString({ message: 'EMAIL_REPLY_TO must be a string' })
+  EMAIL_REPLY_TO?: string;
+
+  @IsOptional()
+  @Matches(/^https?:\/\/[^/\s]+$/, {
+    message: 'APP_URL must be an http(s) URL without a trailing slash or path',
+  })
+  APP_URL?: string;
+
+  @IsOptional()
+  @IsString({ message: 'APP_NAME must be a string' })
+  APP_NAME?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'EMAIL_SEND_TIMEOUT_MS must be a positive integer',
+  })
+  EMAIL_SEND_TIMEOUT_MS?: string;
+
+  // --- Login OTP, trusted devices and password reset -------------------------
+
+  @IsOptional()
+  @Matches(/^(true|false)$/i, {
+    message: 'OTP_REQUIRED must be true or false',
+  })
+  OTP_REQUIRED?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'OTP_TTL_MINUTES must be a positive integer',
+  })
+  OTP_TTL_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'RESET_CODE_TTL_MINUTES must be a positive integer',
+  })
+  RESET_CODE_TTL_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'OTP_MAX_ATTEMPTS must be a positive integer',
+  })
+  OTP_MAX_ATTEMPTS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'OTP_RESEND_COOLDOWN_SECONDS must be a positive integer',
+  })
+  OTP_RESEND_COOLDOWN_SECONDS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'OTP_MAX_RESENDS must be a positive integer',
+  })
+  OTP_MAX_RESENDS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'TRUSTED_DEVICE_DAYS must be a positive integer',
+  })
+  TRUSTED_DEVICE_DAYS?: string;
+
+  @IsOptional()
+  @IsString({ message: 'AUTH_CODE_HMAC_SECRET must be a string' })
+  @MinLength(32, {
+    message: 'AUTH_CODE_HMAC_SECRET must be at least 32 characters long',
+  })
+  AUTH_CODE_HMAC_SECRET?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, {
+    message: 'TRUST_PROXY_HOPS must be a non-negative integer',
+  })
+  TRUST_PROXY_HOPS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_LOGIN_FAILURE_LIMIT must be a positive integer',
+  })
+  AUTH_LOGIN_FAILURE_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_LOGIN_FAILURE_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_LOGIN_FAILURE_WINDOW_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_LOGIN_IP_LIMIT must be a positive integer',
+  })
+  AUTH_LOGIN_IP_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_LOGIN_IP_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_LOGIN_IP_WINDOW_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_VERIFY_OTP_IP_LIMIT must be a positive integer',
+  })
+  AUTH_VERIFY_OTP_IP_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_VERIFY_OTP_IP_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_VERIFY_OTP_IP_WINDOW_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_FORGOT_PASSWORD_EMAIL_LIMIT must be a positive integer',
+  })
+  AUTH_FORGOT_PASSWORD_EMAIL_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message:
+      'AUTH_FORGOT_PASSWORD_EMAIL_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_FORGOT_PASSWORD_EMAIL_WINDOW_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_FORGOT_PASSWORD_IP_LIMIT must be a positive integer',
+  })
+  AUTH_FORGOT_PASSWORD_IP_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_FORGOT_PASSWORD_IP_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_FORGOT_PASSWORD_IP_WINDOW_MINUTES?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_RESET_PASSWORD_IP_LIMIT must be a positive integer',
+  })
+  AUTH_RESET_PASSWORD_IP_LIMIT?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'AUTH_RESET_PASSWORD_IP_WINDOW_MINUTES must be a positive integer',
+  })
+  AUTH_RESET_PASSWORD_IP_WINDOW_MINUTES?: string;
 }
 
 /**
@@ -111,6 +300,11 @@ export function validateEnvironment(
       .join('; ');
     throw new Error(`Invalid environment configuration: ${details}`);
   }
+
+  // Conditional rules (production requirements, SMTP completeness) live here
+  // because class-validator cannot express them per-environment cleanly.
+  validateEmailEnvironment(config);
+  validateAuthEnvironment(config);
 
   return config;
 }

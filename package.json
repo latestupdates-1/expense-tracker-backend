@@ -9,6 +9,7 @@
   "scripts": {
     "build": "nest build",
     "db:seed": "nest build && node dist/categories/seed-default-categories.js",
+    "email:preview": "nest build && node dist/email/preview-emails.js",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

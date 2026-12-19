@@ -32,14 +32,72 @@ model User {
   dateFormat          DateFormat @default(DD_MM_YYYY)
   onboardingCompleted Boolean    @default(false)
 
-  categories    Category[]
-  transactions  Transaction[]
-  refreshTokens RefreshToken[]
+  // Set on the first successful login OTP verification or password reset.
+  emailVerifiedAt DateTime?
+  // Set whenever the password is reset; access tokens issued earlier are
+  // rejected by comparing the JWT `iat` claim against this timestamp.
+  passwordChangedAt DateTime?
+
+  categories     Category[]
+  transactions   Transaction[]
+  refreshTokens  RefreshToken[]
+  authCodes      AuthCode[]
+  trustedDevices TrustedDevice[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("users")
+}
+
+enum AuthCodePurpose {
+  LOGIN_OTP
+  PASSWORD_RESET
+}
+
+// Single-use emailed codes. Only an HMAC-SHA256 of the code is stored, keyed
+// with AUTH_CODE_HMAC_SECRET and bound to the purpose and user id. Login codes
+// additionally carry a hashed challenge token; reset codes have no challenge.
+model AuthCode {
+  id            String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  purpose       AuthCodePurpose
+  codeHash      String           @db.VarChar(64)
+  challengeHash String?          @unique @db.VarChar(64)
+  expiresAt     DateTime
+  attempts      Int              @default(0)
+  maxAttempts   Int
+  resendCount   Int              @default(0)
+  lastSentAt    DateTime         @default(now())
+  consumedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  ipAddress     String?          @db.VarChar(45)
+  userAgent     String?          @db.VarChar(255)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("auth_codes")
+}
+
+// A device that may skip the login OTP step while its password is also valid.
+// Only the SHA-256 hash of the random cookie token is stored. The label is
+// informational (derived from the user agent) and is never trusted for access.
+model TrustedDevice {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique @db.VarChar(64)
+  label      String?  @db.VarChar(255)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("trusted_devices")
 }
 
 // One row per issued refresh token. Only the SHA-256 hash of the token is

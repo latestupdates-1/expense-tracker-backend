@@ -15,17 +15,21 @@ interface ApiErrorBody {
   message: string;
   errors?: ApiFieldError[];
   code?: string;
+  data?: Record<string, unknown>;
 }
 
 interface ResolvedError {
   status: number;
   body: ApiErrorBody;
+  headers?: Record<string, string>;
 }
 
 interface HttpErrorPayload {
   message?: string | string[];
   errors?: unknown;
   code?: unknown;
+  data?: unknown;
+  retryAfterSeconds?: unknown;
 }
 
 @Catch()
@@ -40,7 +44,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = context.getRequest<{ method?: string; url?: string }>();
     const response = context.getResponse();
 
-    const { status, body } = this.resolveException(exception);
+    const { status, body, headers } = this.resolveException(exception);
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       const detail =
@@ -54,6 +58,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (!httpAdapter.isHeadersSent(response)) {
+      for (const [name, value] of Object.entries(headers ?? {})) {
+        httpAdapter.setHeader(response, name, value);
+      }
       httpAdapter.reply(response, body, status);
     }
   }
@@ -86,9 +93,36 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const payload = response as HttpErrorPayload;
     const rawMessage = payload?.message;
+    const rawData =
+      typeof payload?.data === 'object' &&
+      payload.data !== null &&
+      !Array.isArray(payload.data)
+        ? { ...(payload.data as Record<string, unknown>) }
+        : undefined;
     const code =
       typeof payload?.code === 'string' && payload.code.trim().length > 0
         ? payload.code
+        : typeof rawData?.code === 'string' && rawData.code.trim().length > 0
+          ? rawData.code
+          : undefined;
+    const retryAfterSeconds = this.readRetryAfterSeconds(
+      payload?.retryAfterSeconds ?? rawData?.retryAfterSeconds,
+    );
+    let data = rawData;
+    if (data) {
+      if (code && data.code === undefined) {
+        data.code = code;
+      }
+      if (
+        retryAfterSeconds !== undefined &&
+        data.retryAfterSeconds === undefined
+      ) {
+        data.retryAfterSeconds = retryAfterSeconds;
+      }
+    }
+    const headers =
+      retryAfterSeconds !== undefined
+        ? { 'Retry-After': String(retryAfterSeconds) }
         : undefined;
     let message = fallback;
     let errors: ApiFieldError[] | undefined;
@@ -125,11 +159,20 @@ export class AllExceptionsFilter implements ExceptionFilter {
           message,
           errors,
           ...(code ? { code } : {}),
+          ...(data ? { data } : {}),
         },
+        ...(headers ? { headers } : {}),
       };
     }
 
-    return this.error(status, message, code);
+    return this.error(status, message, code, data, headers);
+  }
+
+  private readRetryAfterSeconds(value: unknown): number | undefined {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      return undefined;
+    }
+    return Math.max(1, Math.ceil(value));
   }
 
   private fromPrismaKnownError(
@@ -158,6 +201,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     status: number,
     message: string,
     code?: string,
+    data?: Record<string, unknown>,
+    headers?: Record<string, string>,
   ): ResolvedError {
     return {
       status,
@@ -165,7 +210,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
         success: false,
         message,
         ...(code ? { code } : {}),
+        ...(data ? { data } : {}),
       },
+      ...(headers ? { headers } : {}),
     };
   }
 
