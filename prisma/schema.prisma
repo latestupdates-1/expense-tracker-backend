@@ -1,0 +1,111 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum DateFormat {
+  DD_MM_YYYY
+  MM_DD_YYYY
+  YYYY_MM_DD
+}
+
+model User {
+  id       String @id @default(uuid()) @db.Uuid
+  name     String @db.VarChar(100)
+  email    String @unique @db.VarChar(255)
+  password String @db.VarChar(255)
+
+  // Financial preferences captured during onboarding and editable in Settings.
+  // `currency` is an ISO 4217 code and stays null until the user picks one;
+  // `countryCode` is an optional ISO 3166-1 alpha-2 code.
+  currency            String?    @db.VarChar(3)
+  countryCode         String?    @db.VarChar(2)
+  dateFormat          DateFormat @default(DD_MM_YYYY)
+  onboardingCompleted Boolean    @default(false)
+
+  categories    Category[]
+  transactions  Transaction[]
+  refreshTokens RefreshToken[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+// One row per issued refresh token. Only the SHA-256 hash of the token is
+// stored. Tokens issued by the same login share a familyId so that reuse of a
+// rotated token can revoke the whole session.
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  tokenHash String    @unique @db.VarChar(64)
+  familyId  String    @db.Uuid
+  userId    String    @db.Uuid
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Category {
+  id          String  @id @default(uuid()) @db.Uuid
+  name        String  @db.VarChar(100)
+  description String? @db.Text
+
+  type   TransactionType
+  userId String          @db.Uuid
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, name, type])
+  // Target of the composite foreign key from Transaction:
+  // a transaction's category must belong to the same user and have the same type.
+  @@unique([id, userId, type])
+  @@index([userId])
+  @@map("categories")
+}
+
+model Transaction {
+  id          String  @id @default(uuid()) @db.Uuid
+  description String  @db.VarChar(255)
+  amount      Decimal @db.Decimal(12, 2)
+
+  type            TransactionType
+  transactionDate DateTime        @db.Date
+
+  userId     String  @db.Uuid
+  categoryId String? @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Composite foreign key: categoryId + userId + type must match a Category row.
+  // The migration narrows ON DELETE SET NULL to the categoryId column only, so
+  // userId and type (which are NOT NULL) are preserved when a category is deleted.
+  category Category? @relation(fields: [categoryId, userId, type], references: [id, userId, type], onDelete: SetNull, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, transactionDate])
+  @@index([userId, type])
+  @@index([categoryId])
+  @@map("transactions")
+}
