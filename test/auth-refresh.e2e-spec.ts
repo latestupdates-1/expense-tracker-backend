@@ -70,6 +70,7 @@ describe('POST /auth/refresh and rotation (e2e)', () => {
   };
 
   beforeAll(async () => {
+    vi.stubEnv('OTP_REQUIRED', 'false');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -117,6 +118,7 @@ describe('POST /auth/refresh and rotation (e2e)', () => {
     await prisma.user.deleteMany({
       where: { email: { endsWith: TEST_EMAIL_DOMAIN } },
     });
+    vi.unstubAllEnvs();
     await app.close();
   });
 

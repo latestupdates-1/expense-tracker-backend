@@ -105,6 +105,7 @@ describe('Default categories (e2e)', () => {
   };
 
   beforeAll(async () => {
+    vi.stubEnv('OTP_REQUIRED', 'false');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -130,6 +131,7 @@ describe('Default categories (e2e)', () => {
 
   afterAll(async () => {
     await deleteTestData();
+    vi.unstubAllEnvs();
     await app.close();
   });
 

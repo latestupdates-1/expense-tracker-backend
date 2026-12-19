@@ -71,6 +71,7 @@ describe('GET /auth/me and CurrentUser (e2e)', () => {
   };
 
   beforeAll(async () => {
+    vi.stubEnv('OTP_REQUIRED', 'false');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule, AuthModule],
       controllers: [TestCurrentUserController],
@@ -118,6 +119,7 @@ describe('GET /auth/me and CurrentUser (e2e)', () => {
     await prisma.user.deleteMany({
       where: { email: { endsWith: TEST_EMAIL_DOMAIN } },
     });
+    vi.unstubAllEnvs();
     await app.close();
   });
 
