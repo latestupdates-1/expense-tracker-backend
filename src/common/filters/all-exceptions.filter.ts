@@ -14,6 +14,7 @@ interface ApiErrorBody {
   success: false;
   message: string;
   errors?: ApiFieldError[];
+  code?: string;
 }
 
 interface ResolvedError {
@@ -24,6 +25,7 @@ interface ResolvedError {
 interface HttpErrorPayload {
   message?: string | string[];
   errors?: unknown;
+  code?: unknown;
 }
 
 @Catch()
@@ -84,6 +86,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const payload = response as HttpErrorPayload;
     const rawMessage = payload?.message;
+    const code =
+      typeof payload?.code === 'string' && payload.code.trim().length > 0
+        ? payload.code
+        : undefined;
     let message = fallback;
     let errors: ApiFieldError[] | undefined;
 
@@ -111,9 +117,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
-    return errors?.length
-      ? { status, body: { success: false, message, errors } }
-      : this.error(status, message);
+    if (errors?.length) {
+      return {
+        status,
+        body: {
+          success: false,
+          message,
+          errors,
+          ...(code ? { code } : {}),
+        },
+      };
+    }
+
+    return this.error(status, message, code);
   }
 
   private fromPrismaKnownError(
@@ -138,8 +154,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
   }
 
-  private error(status: number, message: string): ResolvedError {
-    return { status, body: { success: false, message } };
+  private error(
+    status: number,
+    message: string,
+    code?: string,
+  ): ResolvedError {
+    return {
+      status,
+      body: {
+        success: false,
+        message,
+        ...(code ? { code } : {}),
+      },
+    };
   }
 
   private defaultMessageForStatus(status: number): string {
