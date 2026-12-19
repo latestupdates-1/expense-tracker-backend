@@ -9,7 +9,7 @@ import { PASSWORD_HASH_OPTIONS } from './../src/auth/auth.service.js';
 import { CATEGORY_NOT_FOUND_MESSAGE } from './../src/categories/categories.service.js';
 import { configureApp } from './../src/config/app.config.js';
 import { PrismaService } from './../src/prisma/prisma.service.js';
-import { CATEGORY_TYPE_MISMATCH_MESSAGE } from './../src/transactions/transactions.service.js';
+import { CATEGORY_TYPE_MISMATCH_MESSAGE, TransactionsService } from './../src/transactions/transactions.service.js';
 
 const TEST_EMAIL_DOMAIN = '@transactions-e2e.example';
 const TEST_PASSWORD = 'SecurePassword123!';
@@ -59,6 +59,13 @@ describe('Transactions (e2e)', () => {
       .set('Origin', allowedOrigin)
       .send(payload);
   };
+
+  const createBulk = (cookie: string, payload: unknown) =>
+    request(app.getHttpServer())
+      .post('/api/v1/transactions/bulk')
+      .set('Cookie', cookie)
+      .set('Origin', allowedOrigin)
+      .send(payload as object);
 
   const basePayload = (): Record<string, unknown> => ({
     description: 'Lunch with the team',
@@ -673,6 +680,370 @@ describe('Transactions (e2e)', () => {
       await expect(
         prisma.transaction.count({ where: { userId: userA.id } }),
       ).resolves.toBe(0);
+    });
+  });
+
+  describe('POST /transactions/bulk', () => {
+    const bulkRow = (overrides: Record<string, unknown> = {}) => ({
+      description: 'Bulk lunch',
+      amount: 12.5,
+      type: 'EXPENSE',
+      transactionDate: '2026-12-17',
+      categoryId: expenseCategoryA.id,
+      ...overrides,
+    });
+
+    const countUserATransactions = () =>
+      prisma.transaction.count({ where: { userId: userA.id } });
+
+    it('creates a single transaction and returns the single-create shape', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: [
+          {
+            description: '  Coffee  ',
+            amount: 0.1,
+            type: 'EXPENSE',
+            transactionDate: '2026-12-17',
+          },
+        ],
+      }).expect(201);
+
+      expect(response.body).toEqual({
+        success: true,
+        message: '1 transaction created',
+        data: {
+          count: 1,
+          transactions: [
+            {
+              id: expect.stringMatching(UUID_PATTERN),
+              description: 'Coffee',
+              amount: '0.10',
+              type: 'EXPENSE',
+              transactionDate: '2026-12-17',
+              categoryId: null,
+              category: null,
+              createdAt: expect.any(String),
+              updatedAt: expect.any(String),
+            },
+          ],
+        },
+      });
+
+      const created = response.body.data.transactions[0] as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(created).sort()).toEqual([
+        'amount',
+        'category',
+        'categoryId',
+        'createdAt',
+        'description',
+        'id',
+        'transactionDate',
+        'type',
+        'updatedAt',
+      ]);
+      expect(created).not.toHaveProperty('userId');
+
+      const stored = await prisma.transaction.findUniqueOrThrow({
+        where: { id: created.id as string },
+      });
+      expect(stored).toMatchObject({
+        userId: userA.id,
+        categoryId: null,
+        description: 'Coffee',
+      });
+      expect(stored.amount.toFixed(2)).toBe('0.10');
+    });
+
+    it('creates several rows in submitted order and updates dashboard totals', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: [
+          bulkRow({ description: 'First expense', amount: 0.1 }),
+          bulkRow({
+            description: 'Second expense',
+            amount: 0.2,
+            categoryId: null,
+          }),
+          bulkRow({
+            description: 'Large income',
+            amount: 9999999999.99,
+            type: 'INCOME',
+            categoryId: incomeCategoryA.id,
+          }),
+        ],
+      }).expect(201);
+
+      expect(response.body.message).toBe('3 transactions created');
+      expect(response.body.data.count).toBe(3);
+
+      const created = response.body.data.transactions as Array<{
+        description: string;
+        amount: string;
+        categoryId: string | null;
+        category: Record<string, unknown> | null;
+      }>;
+      expect(
+        created.map(({ description, amount }) => ({ description, amount })),
+      ).toEqual([
+        { description: 'First expense', amount: '0.10' },
+        { description: 'Second expense', amount: '0.20' },
+        { description: 'Large income', amount: '9999999999.99' },
+      ]);
+      expect(created[0].category).toEqual({
+        id: expenseCategoryA.id,
+        name: 'Food',
+        type: 'EXPENSE',
+      });
+      expect(created[1].categoryId).toBeNull();
+      expect(created[1].category).toBeNull();
+      expect(created[2].category).toEqual({
+        id: incomeCategoryA.id,
+        name: 'Salary',
+        type: 'INCOME',
+      });
+
+      const storedRows = await prisma.transaction.findMany({
+        where: { userId: userA.id },
+      });
+      expect(storedRows).toHaveLength(3);
+      expect(storedRows.every((row) => row.userId === userA.id)).toBe(true);
+      const amountsByDescription = new Map(
+        storedRows.map((row) => [row.description, row.amount.toFixed(2)]),
+      );
+      expect(amountsByDescription.get('First expense')).toBe('0.10');
+      expect(amountsByDescription.get('Second expense')).toBe('0.20');
+      expect(amountsByDescription.get('Large income')).toBe('9999999999.99');
+
+      const summary = await request(app.getHttpServer())
+        .get('/api/v1/dashboard/summary')
+        .set('Cookie', cookieA)
+        .expect(200);
+      expect(summary.body.data).toMatchObject({
+        totalIncome: '9999999999.99',
+        totalExpenses: '0.30',
+        balance: '9999999999.69',
+      });
+    });
+
+    it('accepts exactly the maximum of 50 rows', async () => {
+      const transactions = Array.from({ length: 50 }, (_, index) =>
+        bulkRow({
+          description: `Bulk row ${index}`,
+          amount: 1,
+          categoryId: null,
+        }),
+      );
+
+      const response = await createBulk(cookieA, { transactions }).expect(
+        201,
+      );
+
+      expect(response.body.data.count).toBe(50);
+      expect(response.body.data.transactions).toHaveLength(50);
+      expect(response.body.data.transactions[0].description).toBe('Bulk row 0');
+      expect(response.body.data.transactions[49].description).toBe(
+        'Bulk row 49',
+      );
+      expect(await countUserATransactions()).toBe(50);
+    });
+
+    it('collects every row error with its zero-based index and saves nothing', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: [
+          bulkRow(),
+          bulkRow({ amount: 0 }),
+          bulkRow({ categoryId: incomeCategoryA.id }),
+          bulkRow({ description: '' }),
+          bulkRow({ transactionDate: '2026-02-30' }),
+          bulkRow({ type: 'TRANSFER' }),
+          bulkRow({ categoryId: missingCategoryId }),
+          { ...bulkRow(), userId: userB.id },
+          bulkRow({ categoryId: expenseCategoryB.id }),
+        ],
+      }).expect(400);
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Some transactions are invalid',
+        code: 'BULK_VALIDATION_FAILED',
+        errors: expect.arrayContaining([
+          {
+            index: 1,
+            field: 'amount',
+            message: 'Amount must be greater than 0',
+          },
+          {
+            index: 2,
+            field: 'categoryId',
+            message: CATEGORY_TYPE_MISMATCH_MESSAGE,
+          },
+          {
+            index: 3,
+            field: 'description',
+            message: 'Description must not be empty',
+          },
+          {
+            index: 4,
+            field: 'transactionDate',
+            message: 'Transaction date must be a valid calendar date',
+          },
+          {
+            index: 5,
+            field: 'type',
+            message: 'Type must be one of: INCOME, EXPENSE',
+          },
+          {
+            index: 6,
+            field: 'categoryId',
+            message: CATEGORY_NOT_FOUND_MESSAGE,
+          },
+          {
+            index: 7,
+            field: 'userId',
+            message: 'property userId should not exist',
+          },
+          {
+            index: 8,
+            field: 'categoryId',
+            message: CATEGORY_NOT_FOUND_MESSAGE,
+          },
+        ]),
+      });
+
+      const errors = response.body.errors as Array<{ index: number }>;
+      expect(errors.some((error) => error.index === 0)).toBe(false);
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('caps listed row errors at 100', async () => {
+      const transactions = Array.from({ length: 50 }, () => ({}));
+      const response = await createBulk(cookieA, { transactions }).expect(
+        400,
+      );
+
+      expect(response.body.code).toBe('BULK_VALIDATION_FAILED');
+      expect(response.body.errors).toHaveLength(100);
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('rejects an empty transactions array with BULK_EMPTY', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: [],
+      }).expect(400);
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Add at least one transaction.',
+        code: 'BULK_EMPTY',
+      });
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('rejects more than the maximum with BULK_LIMIT_EXCEEDED', async () => {
+      const transactions = Array.from({ length: 51 }, () => bulkRow());
+      const response = await createBulk(cookieA, { transactions }).expect(
+        400,
+      );
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'You can add up to 50 transactions at a time.',
+        code: 'BULK_LIMIT_EXCEEDED',
+      });
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('rejects a non-array transactions value', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: 'not-an-array',
+      }).expect(400);
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Validation failed',
+        errors: [
+          {
+            field: 'transactions',
+            message: 'Transactions must be an array',
+          },
+        ],
+      });
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('rejects unknown top-level properties', async () => {
+      const response = await createBulk(cookieA, {
+        transactions: [bulkRow()],
+        userId: userB.id,
+      }).expect(400);
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Validation failed',
+        errors: [
+          { field: 'userId', message: 'property userId should not exist' },
+        ],
+      });
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('rolls back every row when insertion fails mid-batch', async () => {
+      const service = app.get(TransactionsService);
+      const serviceInternals = service as unknown as {
+        prisma: PrismaService;
+      };
+      const originalPrisma = serviceInternals.prisma;
+      let createCalls = 0;
+      const failingPrisma = originalPrisma.$extends({
+        query: {
+          transaction: {
+            async create({ args, query }) {
+              createCalls += 1;
+              if (createCalls === 2) {
+                throw new Error('simulated insert failure');
+              }
+              return query(args);
+            },
+          },
+        },
+      });
+
+      serviceInternals.prisma = failingPrisma as unknown as PrismaService;
+      try {
+        const response = await createBulk(cookieA, {
+          transactions: [
+            bulkRow({ description: 'Rollback one' }),
+            bulkRow({ description: 'Rollback two' }),
+            bulkRow({ description: 'Rollback three' }),
+          ],
+        }).expect(500);
+
+        expect(response.body).toEqual({
+          success: false,
+          message: 'Internal server error',
+        });
+      } finally {
+        serviceInternals.prisma = originalPrisma;
+      }
+
+      expect(createCalls).toBe(2);
+      expect(await countUserATransactions()).toBe(0);
+    });
+
+    it('requires authentication', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/transactions/bulk')
+        .set('Origin', allowedOrigin)
+        .send({ transactions: [bulkRow()] })
+        .expect(401);
+
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Authentication required',
+      });
+      expect(await countUserATransactions()).toBe(0);
     });
   });
 

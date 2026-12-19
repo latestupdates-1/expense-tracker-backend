@@ -32,7 +32,15 @@ describe('Swagger (e2e)', () => {
       version: '1.0',
     });
     expect(response.body.tags.map((tag: { name: string }) => tag.name)).toEqual(
-      ['Auth', 'Users', 'Onboarding', 'Categories', 'Transactions', 'Dashboard'],
+      [
+        'Auth',
+        'Users',
+        'Onboarding',
+        'Categories',
+        'Transactions',
+        'Dashboard',
+        'Reports',
+      ],
     );
     expect(response.body.components.securitySchemes.cookieAuth).toMatchObject({
       type: 'apiKey',
@@ -324,6 +332,36 @@ describe('Swagger (e2e)', () => {
       items: { $ref: '#/components/schemas/TransactionDto' },
     });
 
+    expect(schemas).toHaveProperty('BulkCreateTransactionsDto');
+    expect(Object.keys(schemas.BulkCreateTransactionsDto.properties)).toEqual([
+      'transactions',
+    ]);
+    expect(schemas.BulkCreateTransactionsDto.required).toEqual([
+      'transactions',
+    ]);
+    expect(
+      schemas.BulkCreateTransactionsDto.properties.transactions,
+    ).toMatchObject({
+      type: 'array',
+      items: { $ref: '#/components/schemas/CreateTransactionDto' },
+      minItems: 1,
+      maxItems: 50,
+    });
+    expect(schemas).toHaveProperty('BulkCreateTransactionsResponseDto');
+    expect(
+      Object.keys(schemas.BulkCreateTransactionsResponseDto.properties),
+    ).toEqual(['count', 'transactions']);
+    expect(schemas.BulkCreateTransactionsResponseDto.required).toEqual([
+      'count',
+      'transactions',
+    ]);
+    expect(
+      schemas.BulkCreateTransactionsResponseDto.properties.transactions,
+    ).toMatchObject({
+      type: 'array',
+      items: { $ref: '#/components/schemas/TransactionDto' },
+    });
+
     expect(schemas).toHaveProperty('DashboardSummaryDto');
     expect(Object.keys(schemas.DashboardSummaryDto.properties)).toEqual([
       'totalIncome',
@@ -457,15 +495,19 @@ describe('Swagger (e2e)', () => {
       '/api/v1/auth/login',
       '/api/v1/auth/logout',
       '/api/v1/auth/me',
+      '/api/v1/auth/refresh',
       '/api/v1/auth/register',
       '/api/v1/categories',
+      '/api/v1/categories/bulk',
       '/api/v1/categories/{id}',
       '/api/v1/dashboard/categories',
       '/api/v1/dashboard/monthly',
       '/api/v1/dashboard/recent',
       '/api/v1/dashboard/summary',
       '/api/v1/onboarding/complete',
+      '/api/v1/reports/export',
       '/api/v1/transactions',
+      '/api/v1/transactions/bulk',
       '/api/v1/transactions/{id}',
       '/api/v1/users/me/preferences',
     ]);
@@ -663,6 +705,66 @@ describe('Swagger (e2e)', () => {
               type: 'EXPENSE',
             },
           },
+        },
+      },
+    });
+
+    const createBulkTransactionsOp =
+      response.body.paths['/api/v1/transactions/bulk'].post;
+    expect(createBulkTransactionsOp.tags).toEqual(['Transactions']);
+    expect(createBulkTransactionsOp.security).toEqual([{ cookieAuth: [] }]);
+    expect(createBulkTransactionsOp.requestBody.required).toBe(true);
+    expect(
+      createBulkTransactionsOp.requestBody.content['application/json'].schema,
+    ).toEqual({ $ref: '#/components/schemas/BulkCreateTransactionsDto' });
+    expect(Object.keys(createBulkTransactionsOp.responses).sort()).toEqual([
+      '201',
+      '400',
+      '401',
+      '500',
+    ]);
+    expect(
+      createBulkTransactionsOp.responses['400'].content['application/json']
+        .example,
+    ).toEqual({
+      success: false,
+      message: 'Some transactions are invalid',
+      errors: [
+        {
+          index: 0,
+          field: 'amount',
+          message: 'Amount must be greater than 0',
+        },
+        {
+          index: 2,
+          field: 'categoryId',
+          message: 'Category type does not match transaction type',
+        },
+      ],
+      code: 'BULK_VALIDATION_FAILED',
+    });
+    expect(
+      createBulkTransactionsOp.responses['201'].content['application/json'],
+    ).toMatchObject({
+      schema: {
+        allOf: [
+          { $ref: '#/components/schemas/ApiSuccessResponseDto' },
+          {
+            type: 'object',
+            properties: {
+              data: {
+                $ref: '#/components/schemas/BulkCreateTransactionsResponseDto',
+              },
+            },
+          },
+        ],
+      },
+      example: {
+        success: true,
+        message: '1 transaction created',
+        data: {
+          count: 1,
+          transactions: [expect.objectContaining({ amount: '25.50' })],
         },
       },
     });
@@ -1329,6 +1431,110 @@ describe('Swagger (e2e)', () => {
       message: 'Authentication required',
     });
 
+    const reportExportOp =
+      response.body.paths['/api/v1/reports/export'].get;
+    expect(reportExportOp.tags).toEqual(['Reports']);
+    expect(reportExportOp.security).toEqual([{ cookieAuth: [] }]);
+    expect(reportExportOp.requestBody).toBeUndefined();
+    expect(Object.keys(reportExportOp.responses).sort()).toEqual([
+      '200',
+      '400',
+      '401',
+      '422',
+      '429',
+      '500',
+    ]);
+    expect(reportExportOp.parameters).toHaveLength(8);
+    expect(reportExportOp.parameters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'type',
+          in: 'query',
+          required: true,
+          schema: expect.objectContaining({
+            enum: ['monthly', 'yearly'],
+          }),
+        }),
+        expect.objectContaining({
+          name: 'year',
+          in: 'query',
+          required: true,
+          schema: expect.objectContaining({
+            type: 'number',
+            minimum: 1970,
+            maximum: 2100,
+          }),
+        }),
+        expect.objectContaining({
+          name: 'month',
+          in: 'query',
+          required: false,
+          schema: expect.objectContaining({
+            type: 'number',
+            minimum: 1,
+            maximum: 12,
+          }),
+        }),
+        expect.objectContaining({
+          name: 'format',
+          in: 'query',
+          required: true,
+          schema: expect.objectContaining({ enum: ['pdf', 'csv'] }),
+        }),
+        expect.objectContaining({
+          name: 'kind',
+          in: 'query',
+          required: false,
+          schema: expect.objectContaining({
+            enum: ['transactions', 'summary', 'categories'],
+          }),
+        }),
+        expect.objectContaining({
+          name: 'includeTransactions',
+          in: 'query',
+          required: false,
+        }),
+        expect.objectContaining({
+          name: 'currency',
+          in: 'query',
+          required: false,
+        }),
+        expect.objectContaining({
+          name: 'tz',
+          in: 'query',
+          required: false,
+        }),
+      ]),
+    );
+    expect(
+      reportExportOp.responses['200'].content['application/pdf'],
+    ).toMatchObject({
+      schema: { type: 'string', format: 'binary' },
+    });
+    expect(reportExportOp.responses['200'].content['text/csv']).toBeDefined();
+    expect(reportExportOp.responses['200'].headers).toEqual(
+      expect.objectContaining({
+        'Content-Disposition': expect.anything(),
+        'Cache-Control': expect.anything(),
+        'X-Content-Type-Options': expect.anything(),
+      }),
+    );
+    expect(
+      reportExportOp.responses['422'].content['application/json'].example,
+    ).toEqual({
+      success: false,
+      message: 'No transactions in this period.',
+      code: 'NO_DATA',
+    });
+    expect(
+      reportExportOp.responses['429'].content['application/json'].example,
+    ).toEqual({
+      success: false,
+      message:
+        'Too many concurrent exports. Wait for an existing export to finish and try again.',
+      code: 'TOO_MANY_CONCURRENT_EXPORTS',
+    });
+
     const logout = response.body.paths['/api/v1/auth/logout'].post;
     expect(logout.tags).toEqual(['Auth']);
     expect(logout.security).toBeUndefined();
@@ -1354,6 +1560,10 @@ describe('Swagger (e2e)', () => {
           id: '6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f',
           name: 'Ngabo Oreste',
           email: 'oreste@example.com',
+          currency: 'RWF',
+          countryCode: 'RW',
+          dateFormat: 'DD_MM_YYYY',
+          onboardingCompleted: true,
         },
       },
     });

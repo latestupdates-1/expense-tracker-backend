@@ -65,12 +65,23 @@ function accessTokenFrom(response: request.Response): string {
   return decodeURIComponent(cookie.split(';')[0].slice('access_token='.length));
 }
 
+function refreshTokenFrom(response: request.Response): string {
+  const cookie = setCookiesFrom(response).find((value) =>
+    value.startsWith('refresh_token='),
+  );
+  if (!cookie) {
+    throw new Error('refresh_token cookie not found');
+  }
+  return decodeURIComponent(cookie.split(';')[0].slice('refresh_token='.length));
+}
+
 describe('Auth login and JWT issuance (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let jwtService: JwtService;
   let allowedOrigin: string;
   let expectedExpiresInSeconds: number;
+  let expectedRefreshExpiresInSeconds: number;
   let seededUser: {
     id: string;
     name: string;
@@ -100,6 +111,9 @@ describe('Auth login and JWT issuance (e2e)', () => {
       .trim();
     expectedExpiresInSeconds = parseDurationToSeconds(
       configService.getOrThrow<string>('JWT_EXPIRES_IN'),
+    );
+    expectedRefreshExpiresInSeconds = parseDurationToSeconds(
+      configService.get<string>('JWT_REFRESH_EXPIRES_IN') ?? '7d',
     );
 
     await prisma.user.deleteMany({
@@ -176,8 +190,9 @@ describe('Auth login and JWT issuance (e2e)', () => {
       expect(response.headers['access-control-allow-credentials']).toBe('true');
 
       const cookies = setCookiesFrom(response);
-      expect(cookies).toHaveLength(1);
-      const cookie = cookies[0];
+      expect(cookies).toHaveLength(2);
+      const cookie = cookies.find((value) => value.startsWith('access_token='));
+      expect(cookie).toBeDefined();
       expect(cookie).toMatch(/^access_token=[^;]+;/);
       expect(cookie).toContain('Max-Age=' + expectedExpiresInSeconds);
       expect(cookie).toContain('Path=/');
@@ -185,8 +200,23 @@ describe('Auth login and JWT issuance (e2e)', () => {
       expect(cookie).toContain('SameSite=Lax');
       expect(cookie).not.toContain('Secure');
 
+      const refreshCookie = cookies.find((value) =>
+        value.startsWith('refresh_token='),
+      );
+      expect(refreshCookie).toBeDefined();
+      expect(refreshCookie).toMatch(/^refresh_token=[^;]+;/);
+      expect(refreshCookie).toContain(
+        'Max-Age=' + expectedRefreshExpiresInSeconds,
+      );
+      expect(refreshCookie).toContain('Path=/api/v1/auth');
+      expect(refreshCookie).toContain('HttpOnly');
+      expect(refreshCookie).toContain('SameSite=Lax');
+      expect(refreshCookie).not.toContain('Secure');
+
       const token = accessTokenFrom(response);
+      const refreshToken = refreshTokenFrom(response);
       expect(response.text).not.toContain(token);
+      expect(response.text).not.toContain(refreshToken);
       expect(token.split('.')).toHaveLength(3);
 
       const payload = await jwtService.verifyAsync<JwtPayload>(token);
