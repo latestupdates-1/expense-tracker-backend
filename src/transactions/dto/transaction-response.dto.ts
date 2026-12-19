@@ -137,3 +137,17 @@ export class TransactionListResponseDto {
   })
   totalPages: number;
 }
+
+export class BulkCreateTransactionsResponseDto {
+  @ApiProperty({
+    description: 'Number of transactions created in this request',
+    example: 3,
+  })
+  count: number;
+
+  @ApiProperty({
+    description: 'Created transactions in the same order they were submitted',
+    type: [TransactionDto],
+  })
+  transactions: TransactionDto[];
+}

@@ -1,16 +1,31 @@
 import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
+import { AUTH_COOKIE_NAME } from '../auth/auth.constants.js';
+import { CreateCategoryDto } from '../categories/dto/create-category.dto.js';
+import { UpdateCategoryDto } from '../categories/dto/update-category.dto.js';
 import {
   ApiErrorItemDto,
   ApiErrorResponseDto,
   ApiSuccessResponseDto,
 } from '../common/dto/api-response.dto.js';
+import {
+  CategoryExpenseDto,
+  CategorySpendingReportDto,
+} from '../dashboard/dto/category-spending.dto.js';
+import { DashboardSummaryDto } from '../dashboard/dto/dashboard-summary.dto.js';
+import { MonthlyReportDto } from '../dashboard/dto/monthly-report.dto.js';
+import { RecentTransactionsDto } from '../dashboard/dto/recent-transactions.dto.js';
+import { CreateTransactionDto } from '../transactions/dto/create-transaction.dto.js';
+import { BulkCreateTransactionsDto } from '../transactions/dto/bulk-create-transactions.dto.js';
+import { UpdateTransactionDto } from '../transactions/dto/update-transaction.dto.js';
+import { CompleteOnboardingDto } from '../users/dto/complete-onboarding.dto.js';
+import { UpdatePreferencesDto } from '../users/dto/update-preferences.dto.js';
 
 export const SWAGGER_PATH = 'api/docs';
 export const SWAGGER_JSON_PATH = 'api/docs-json';
 export const SWAGGER_COOKIE_AUTH = 'cookieAuth';
-export const AUTH_COOKIE_NAME = 'access_token';
+export { AUTH_COOKIE_NAME };
 
 export const API_TAGS = [
   {
@@ -19,6 +34,10 @@ export const API_TAGS = [
   },
   { name: 'Users', description: 'User account and profile management' },
   {
+    name: 'Onboarding',
+    description: 'First-time financial preferences onboarding',
+  },
+  {
     name: 'Categories',
     description: 'User-owned income and expense categories',
   },
@@ -26,6 +45,10 @@ export const API_TAGS = [
   {
     name: 'Dashboard',
     description: 'Financial summaries and aggregations',
+  },
+  {
+    name: 'Reports',
+    description: 'Streamed PDF and CSV report exports',
   },
 ] as const;
 
@@ -67,7 +90,23 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
   );
 
   return SwaggerModule.createDocument(app, builder.build(), {
-    extraModels: [ApiSuccessResponseDto, ApiErrorResponseDto, ApiErrorItemDto],
+    extraModels: [
+      ApiSuccessResponseDto,
+      ApiErrorResponseDto,
+      ApiErrorItemDto,
+      CreateCategoryDto,
+      UpdateCategoryDto,
+      CreateTransactionDto,
+      BulkCreateTransactionsDto,
+      UpdateTransactionDto,
+      DashboardSummaryDto,
+      MonthlyReportDto,
+      CategoryExpenseDto,
+      CategorySpendingReportDto,
+      RecentTransactionsDto,
+      UpdatePreferencesDto,
+      CompleteOnboardingDto,
+    ],
   });
 }
 

@@ -5,6 +5,10 @@ import {
   serializeTransaction,
   TRANSACTION_SELECT,
 } from '../transactions/transactions.service.js';
+import {
+  aggregateCategorySpending,
+  aggregateMonthlyTotals,
+} from './dashboard-aggregation.js';
 import type { DashboardSummaryDto } from './dto/dashboard-summary.dto.js';
 import type { CategorySpendingQueryDto } from './dto/category-spending-query.dto.js';
 import type {
@@ -51,21 +55,6 @@ interface TransactionTypeSum {
   _sum: { amount: Prisma.Decimal | null };
 }
 
-interface MonthlyAggregateRow {
-  month: number;
-  type: TransactionType;
-  total: string;
-}
-
-interface CategoryExpenseRow {
-  categoryId: string | null;
-  categoryName: string | null;
-  totalAmount: string;
-}
-
-const ZERO = new Prisma.Decimal(0);
-const UNCATEGORIZED_CATEGORY_NAME = 'Uncategorized';
-
 function formatUtcDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
@@ -77,7 +66,7 @@ function sumByType(
   return groups
     .filter((group) => group.type === type)
     .reduce(
-      (total, group) => total.plus(group._sum.amount ?? ZERO),
+      (total, group) => total.plus(group._sum.amount ?? new Prisma.Decimal(0)),
       new Prisma.Decimal(0),
     );
 }
@@ -138,58 +127,24 @@ export class DashboardService {
     const startDate = formatUtcDate(new Date(Date.UTC(year, 0, 1)));
     const endDate = formatUtcDate(new Date(Date.UTC(year, months, 1)));
 
-    const rows = await this.prisma.$queryRaw<MonthlyAggregateRow[]>`
-      SELECT
-        EXTRACT(MONTH FROM "transactionDate")::int AS "month",
-        "type"::text AS "type",
-        SUM("amount")::text AS "total"
-      FROM "transactions"
-      WHERE "userId" = ${userId}::uuid
-        AND "transactionDate" >= ${startDate}::date
-        AND "transactionDate" < ${endDate}::date
-      GROUP BY 1, 2
-      ORDER BY 1
-    `;
+    const monthlyTotals = await aggregateMonthlyTotals(this.prisma, userId, {
+      year,
+      startMonth: 1,
+      monthCount: months,
+      startDate,
+      endDate,
+      endInclusive: false,
+    });
 
-    const totalsByMonth = new Map<
-      number,
-      { income: Prisma.Decimal; expenses: Prisma.Decimal }
-    >();
-
-    for (const row of rows) {
-      const month = Number(row.month);
-      if (!Number.isInteger(month) || month < 1 || month > months) {
-        continue;
-      }
-
-      const totals = totalsByMonth.get(month) ?? {
-        income: new Prisma.Decimal(0),
-        expenses: new Prisma.Decimal(0),
-      };
-      const amount = new Prisma.Decimal(row.total);
-
-      if (row.type === TransactionType.INCOME) {
-        totals.income = totals.income.plus(amount);
-      } else if (row.type === TransactionType.EXPENSE) {
-        totals.expenses = totals.expenses.plus(amount);
-      }
-      totalsByMonth.set(month, totals);
-    }
-
-    const monthlySummaries: MonthlySummaryDto[] = [];
-    for (let month = 1; month <= months; month += 1) {
-      const totals = totalsByMonth.get(month);
-      const totalIncome = totals?.income ?? ZERO;
-      const totalExpenses = totals?.expenses ?? ZERO;
-
-      monthlySummaries.push({
+    const monthlySummaries: MonthlySummaryDto[] = monthlyTotals.map(
+      ({ month, income, expenses }) => ({
         month,
         year,
-        totalIncome: totalIncome.toFixed(2),
-        totalExpenses: totalExpenses.toFixed(2),
-        balance: totalIncome.minus(totalExpenses).toFixed(2),
-      });
-    }
+        totalIncome: income.toFixed(2),
+        totalExpenses: expenses.toFixed(2),
+        balance: income.minus(expenses).toFixed(2),
+      }),
+    );
 
     return { months: monthlySummaries };
   }
@@ -204,48 +159,13 @@ export class DashboardService {
     userId: string,
     query: CategorySpendingQueryDto = {},
   ): Promise<CategorySpendingReportDto> {
-    const startCondition = query.startDate
-      ? Prisma.sql`AND t."transactionDate" >= ${query.startDate}::date`
-      : Prisma.empty;
-    const endCondition = query.endDate
-      ? Prisma.sql`AND t."transactionDate" <= ${query.endDate}::date`
-      : Prisma.empty;
+    const { totalExpenses, categories: categoryTotals } =
+      await aggregateCategorySpending(this.prisma, userId, {
+        startDate: query.startDate,
+        endDate: query.endDate,
+      });
 
-    const categoryQuery = Prisma.sql`
-      SELECT
-        t."categoryId"::text AS "categoryId",
-        c."name" AS "categoryName",
-        SUM(t."amount")::text AS "totalAmount"
-      FROM "transactions" t
-      LEFT JOIN "categories" c
-        ON c."id" = t."categoryId"
-        AND c."userId" = t."userId"
-      WHERE t."userId" = ${userId}::uuid
-        AND t."type" = 'EXPENSE'
-        ${startCondition}
-        ${endCondition}
-      GROUP BY t."categoryId", c."name"
-      ORDER BY SUM(t."amount") DESC, c."name" ASC NULLS LAST, t."categoryId" ASC NULLS LAST
-    `;
-
-    const rows =
-      await this.prisma.$queryRaw<CategoryExpenseRow[]>(categoryQuery);
-
-    const parsedRows = rows.map((row) => ({
-      categoryId: row.categoryId,
-      categoryName:
-        row.categoryId === null
-          ? UNCATEGORIZED_CATEGORY_NAME
-          : (row.categoryName ?? UNCATEGORIZED_CATEGORY_NAME),
-      amount: new Prisma.Decimal(row.totalAmount),
-    }));
-
-    const totalExpenses = parsedRows.reduce(
-      (total, row) => total.plus(row.amount),
-      new Prisma.Decimal(0),
-    );
-
-    const categories: CategoryExpenseDto[] = parsedRows.map((row) => ({
+    const categories: CategoryExpenseDto[] = categoryTotals.map((row) => ({
       categoryId: row.categoryId,
       categoryName: row.categoryName,
       totalAmount: row.amount.toFixed(2),
