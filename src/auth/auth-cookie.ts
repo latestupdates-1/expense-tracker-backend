@@ -2,10 +2,16 @@ import type { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request } from 'express';
 import { parseDurationToMs } from '../config/duration.js';
 import {
+  getOtpTtlMinutes,
+  getTrustedDeviceDays,
+} from './auth.config.js';
+import {
   AUTH_COOKIE_NAME,
   DEFAULT_REFRESH_EXPIRES_IN,
+  LOGIN_CHALLENGE_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
   REFRESH_COOKIE_PATH,
+  TRUSTED_DEVICE_COOKIE_NAME,
 } from './auth.constants.js';
 
 /**
@@ -74,6 +80,40 @@ export function getClearRefreshTokenCookieOptions(
   return getBaseCookieOptions(configService, REFRESH_COOKIE_PATH);
 }
 
+/** Login challenge cookie: scoped to auth endpoints, lives as long as the OTP TTL. */
+export function getLoginChallengeCookieOptions(
+  configService: ConfigService,
+): CookieOptions {
+  return {
+    ...getBaseCookieOptions(configService, REFRESH_COOKIE_PATH),
+    maxAge: getOtpTtlMinutes(configService) * 60_000,
+  };
+}
+
+/** Cookie settings for clearing the login challenge with matching attributes. */
+export function getClearLoginChallengeCookieOptions(
+  configService: ConfigService,
+): CookieOptions {
+  return getBaseCookieOptions(configService, REFRESH_COOKIE_PATH);
+}
+
+/** Trusted-device cookie: scoped to auth endpoints, lives TRUSTED_DEVICE_DAYS days. */
+export function getTrustedDeviceCookieOptions(
+  configService: ConfigService,
+): CookieOptions {
+  return {
+    ...getBaseCookieOptions(configService, REFRESH_COOKIE_PATH),
+    maxAge: getTrustedDeviceDays(configService) * 24 * 60 * 60 * 1_000,
+  };
+}
+
+/** Cookie settings for clearing a trusted-device cookie with matching attributes. */
+export function getClearTrustedDeviceCookieOptions(
+  configService: ConfigService,
+): CookieOptions {
+  return getBaseCookieOptions(configService, REFRESH_COOKIE_PATH);
+}
+
 /** Reads a named cookie from the raw Cookie header without extra middleware. */
 function extractCookieFromRequest(
   request: Pick<Request, 'headers'>,
@@ -118,4 +158,18 @@ export function extractRefreshTokenFromRequest(
   request: Pick<Request, 'headers'>,
 ): string | null {
   return extractCookieFromRequest(request, REFRESH_COOKIE_NAME);
+}
+
+/** Reads the login challenge token from the raw Cookie header. */
+export function extractLoginChallengeFromRequest(
+  request: Pick<Request, 'headers'>,
+): string | null {
+  return extractCookieFromRequest(request, LOGIN_CHALLENGE_COOKIE_NAME);
+}
+
+/** Reads the trusted-device token from the raw Cookie header. */
+export function extractTrustedDeviceFromRequest(
+  request: Pick<Request, 'headers'>,
+): string | null {
+  return extractCookieFromRequest(request, TRUSTED_DEVICE_COOKIE_NAME);
 }

@@ -58,3 +58,30 @@ export class LoginResponseDto {
   @ApiProperty({ type: LoginUserResponseDto })
   user: LoginUserResponseDto;
 }
+
+export class LoginOtpRequiredResponseDto {
+  @ApiProperty({
+    description:
+      'True when the password was valid and a 6-digit code was emailed instead of setting the access cookie.',
+    example: true,
+  })
+  requiresOtp: boolean;
+
+  @ApiProperty({
+    description: 'Masked email address the code was sent to',
+    example: 'o***@example.com',
+  })
+  maskedEmail: string;
+
+  @ApiProperty({
+    description: 'Seconds until the code and login_challenge cookie expire',
+    example: 600,
+  })
+  expiresInSeconds: number;
+
+  @ApiProperty({
+    description: 'Seconds before another code may be requested',
+    example: 60,
+  })
+  resendAvailableInSeconds: number;
+}

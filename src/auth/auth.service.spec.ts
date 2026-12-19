@@ -4,12 +4,14 @@ import { JwtService } from '@nestjs/jwt';
 import { hash, verify } from '@node-rs/argon2';
 import { DateFormat, Prisma } from '../generated/prisma/client.js';
 import { DefaultCategoriesService } from '../categories/default-categories.service.js';
+import { EmailService } from '../email/email.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AuthService,
   hashRefreshToken,
   PASSWORD_HASH_OPTIONS,
 } from './auth.service.js';
+import { AuthRateLimiter } from './auth-rate-limiter.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -49,6 +51,11 @@ describe('AuthService', () => {
     createDefaultsForUser: ReturnType<typeof vi.fn>;
   };
   let configService: { get: ReturnType<typeof vi.fn> };
+  let emailService: {
+    sendEmailInBackground: ReturnType<typeof vi.fn>;
+    sendEmail: ReturnType<typeof vi.fn>;
+  };
+  let rateLimiter: AuthRateLimiter;
   let service: AuthService;
 
   beforeEach(() => {
@@ -74,11 +81,18 @@ describe('AuthService', () => {
       createDefaultsForUser: vi.fn().mockResolvedValue(14),
     };
     configService = { get: vi.fn().mockReturnValue(undefined) };
+    emailService = {
+      sendEmailInBackground: vi.fn(),
+      sendEmail: vi.fn().mockResolvedValue({ messageId: 'message-id' }),
+    };
+    rateLimiter = new AuthRateLimiter();
     service = new AuthService(
       prisma as unknown as PrismaService,
       jwtService as unknown as JwtService,
       defaultCategoriesService as unknown as DefaultCategoriesService,
       configService as unknown as ConfigService,
+      emailService as unknown as EmailService,
+      rateLimiter,
     );
   });
 
@@ -189,6 +203,77 @@ describe('AuthService', () => {
       prisma.user.create.mockRejectedValue(dbError);
 
       await expect(service.register(input)).rejects.toBe(dbError);
+      expect(emailService.sendEmailInBackground).not.toHaveBeenCalled();
+    });
+
+    it('attempts exactly one welcome email after a committed registration', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue(publicUser);
+
+      await service.register(input);
+
+      expect(emailService.sendEmailInBackground).toHaveBeenCalledTimes(1);
+      const email = emailService.sendEmailInBackground.mock.calls[0][0] as {
+        to: string;
+        subject: string;
+        html: string;
+        text: string;
+        templateName: string;
+      };
+      expect(email.to).toBe(publicUser.email);
+      expect(email.templateName).toBe('welcome');
+      expect(email.subject).toBe('Welcome to My Finance');
+      expect(email.html).toContain('Hi Ngabo,');
+      expect(email.html).toContain('http://localhost:3001/login');
+      expect(email.text).toContain('Hi Ngabo,');
+      expect(email.text).toContain('http://localhost:3001/login');
+    });
+
+    it('does not attempt a welcome email when registration fails', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue(publicUser);
+      defaultCategoriesService.createDefaultsForUser.mockRejectedValue(
+        new Error('default category insert failed'),
+      );
+
+      await expect(service.register(input)).rejects.toThrow();
+      expect(emailService.sendEmailInBackground).not.toHaveBeenCalled();
+    });
+
+    it('does not attempt a welcome email for an already registered email', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'existing-user-id' });
+
+      await expect(service.register(input)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(emailService.sendEmailInBackground).not.toHaveBeenCalled();
+    });
+
+    it('keeps the same registration result when the email service throws', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue(publicUser);
+      emailService.sendEmailInBackground.mockImplementation(() => {
+        throw new Error('SMTP is down');
+      });
+
+      await expect(service.register(input)).resolves.toEqual({
+        user: publicUser,
+      });
+      expect(emailService.sendEmailInBackground).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not wait for a slow welcome email', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue(publicUser);
+      emailService.sendEmailInBackground.mockReturnValue(
+        new Promise(() => {
+          // Never settles: a blocking implementation would hang this test.
+        }),
+      );
+
+      await expect(service.register(input)).resolves.toEqual({
+        user: publicUser,
+      });
     });
   });
 
@@ -206,12 +291,20 @@ describe('AuthService', () => {
 
     beforeEach(async () => {
       storedUser.password = await hash(input.password, PASSWORD_HASH_OPTIONS);
+      // These legacy tests cover the direct-login opt-out. Default OTP
+      // behavior is covered in auth-otp.service.spec.ts.
+      configService.get.mockImplementation((key: string) =>
+        key === 'OTP_REQUIRED' ? 'false' : undefined,
+      );
     });
 
     it('verifies the password, signs a sub-only token, stores a hashed refresh token and returns sanitized user data', async () => {
       prisma.user.findUnique.mockResolvedValue(storedUser);
 
-      const result = await service.login(loginInput);
+      const result = await service.login(loginInput, {
+        ip: '203.0.113.10',
+        userAgent: null,
+      });
 
       expect(prisma.user.findUnique).toHaveBeenCalledWith({
         where: { email: 'oreste@example.com' },
@@ -229,6 +322,7 @@ describe('AuthService', () => {
       expect(jwtService.signAsync).toHaveBeenCalledTimes(1);
       expect(jwtService.signAsync).toHaveBeenCalledWith({ sub: storedUser.id });
       expect(result).toEqual({
+        kind: 'authenticated',
         user: {
           id: storedUser.id,
           name: storedUser.name,
@@ -270,10 +364,13 @@ describe('AuthService', () => {
       prisma.user.findUnique.mockResolvedValue(storedUser);
 
       const error = await service
-        .login({
-          email: loginInput.email,
-          password: 'WrongPassword123!',
-        } as LoginDto)
+        .login(
+          {
+            email: loginInput.email,
+            password: 'WrongPassword123!',
+          } as LoginDto,
+          { ip: '203.0.113.10', userAgent: null },
+        )
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(UnauthorizedException);
@@ -289,7 +386,7 @@ describe('AuthService', () => {
       prisma.user.findUnique.mockResolvedValue(null);
 
       const error = await service
-        .login(loginInput)
+        .login(loginInput, { ip: '203.0.113.10', userAgent: null })
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(UnauthorizedException);
@@ -306,7 +403,9 @@ describe('AuthService', () => {
         password: 'not-a-valid-hash',
       });
 
-      await expect(service.login(loginInput)).rejects.toMatchObject({
+      await expect(
+        service.login(loginInput, { ip: '203.0.113.10', userAgent: null }),
+      ).rejects.toMatchObject({
         message: 'Invalid email or password',
         status: 401,
       });

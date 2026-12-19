@@ -24,6 +24,7 @@ pnpm start:prod
 | `pnpm test`       | Run unit tests                                           |
 | `pnpm test:e2e`   | Run end-to-end tests against PostgreSQL                  |
 | `pnpm db:seed`    | Build and backfill default categories for existing users |
+| `pnpm email:preview` | Render all email templates to `.email-preview/` (no network) |
 
 ## Default categories
 
@@ -85,6 +86,109 @@ Additional optional report settings:
 | `REPORT_DEFAULT_CURRENCY` | `USD` | ISO 4217 currency used when `currency` is omitted |
 | `REPORT_PDF_MAX_TRANSACTIONS` | `5000` | Maximum transactions in a PDF that includes transactions |
 | `REPORT_CSV_MAX_TRANSACTIONS` | `100000` | Maximum transactions in a CSV transactions export |
+
+## Email service
+
+`EmailService` (`src/email/email.service.ts`) sends transactional email through
+a small `EmailTransport` provider boundary. Two transports are included:
+
+- **`smtp`** — backed by `nodemailer` (the only email dependency). The provider
+  can be swapped by implementing `EmailTransport` and adding a factory branch.
+- **`console`** — development/test transport that prints the complete message,
+  including verification codes, to the application log. It **refuses to run when
+  `NODE_ENV=production`**.
+
+Every message is multipart/alternative (HTML + plain text), sets
+`Auto-Submitted: auto-generated`, and adds no tracking pixels or link tracking.
+The shared 600px table layout uses inline CSS, explicit light color values and
+`bgcolor` attributes, has no images, and HTML-escapes every dynamic value.
+Recipients, subjects and custom headers are validated; CR/LF or NUL injection is
+rejected with a typed `EmailSendError` (`retryable` distinguishes permanent
+failures such as invalid recipients/authentication from transient network,
+timeout and SMTP failures). Each send is bounded by `EMAIL_SEND_TIMEOUT_MS`.
+
+Four templates live in `src/email/templates/`, each exposing
+`render(params) -> { subject, html, text }`:
+
+| Template | Params | Used by |
+| --- | --- | --- |
+| `welcome` | `name`, `loginUrl` | Sent once after a committed registration |
+| `loginCode` | `name`, `code`, `expiresInMinutes` | Available for a later sign-in-code task |
+| `passwordResetCode` | `name`, `code`, `expiresInMinutes` | Available for a later password-reset task |
+| `passwordChanged` | `name`, `changedAt`, `resetUrl` | Available for a later password-change task |
+
+`POST /auth/register` sends the `welcome` email with `sendEmailInBackground`
+after the account transaction commits. Its response and status are unchanged
+whether email works, fails or is slow, and no email is attempted for a failed
+registration. Background delivery retries retryable failures up to three times
+with backoff (1s, 4s, 15s). It is **in-process only** (no queue infrastructure):
+pending background emails are lost if the process restarts. `sendEmail(...)` is
+the awaited variant for interactive messages such as codes.
+
+Logs contain only the masked recipient (for example `j***@gmail.com`), template
+name, outcome, provider message id and duration — never bodies, codes or error
+messages. In production, SMTP connectivity is verified at startup; a failed
+verification logs a warning but does not stop the server from starting.
+
+### Email environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EMAIL_TRANSPORT` | `console` outside production; required in production | `smtp` or `console`. Production refuses `console`. |
+| `SMTP_HOST` | required when `EMAIL_TRANSPORT=smtp` | SMTP server hostname |
+| `SMTP_PORT` | required when `EMAIL_TRANSPORT=smtp` | SMTP port (1–65535) |
+| `SMTP_USER` | required when `EMAIL_TRANSPORT=smtp` | SMTP username |
+| `SMTP_PASS` | required when `EMAIL_TRANSPORT=smtp` | SMTP password / app password |
+| `SMTP_PASSWORD` | — | Alias for `SMTP_PASS` (supported for Google app-password setups) |
+| `SMTP_SECURE` | `false` | `true` for implicit TLS (for example port 465) |
+| `EMAIL_FROM` | required when `EMAIL_TRANSPORT=smtp` | Sender, for example `My Finance <no-reply@example.com>` |
+| `EMAIL_REPLY_TO` | none | Optional reply-to address |
+| `APP_URL` | first `FRONTEND_URL` origin, then `http://localhost:3001`; required in production | Frontend base URL for email links (no trailing slash) |
+| `APP_NAME` | `My Finance` | Display name in emails |
+| `EMAIL_SEND_TIMEOUT_MS` | `10000` | Per-send timeout in milliseconds |
+
+Startup validation fails with a clear message naming the offending variables
+(never their values) when production email configuration is missing or invalid.
+In development, omitting the email variables falls back to the console
+transport.
+
+#### Local development (console transport)
+
+With no `EMAIL_TRANSPORT` set outside production, registering an account prints
+the rendered welcome email to the backend log so you can read it without any
+network access. `pnpm email:preview` renders all four templates with sample data
+to the gitignored `.email-preview/` folder (`*.html` and `*.txt` plus an
+`index.html`); it installs no dependencies, uses no network and sends nothing.
+
+#### Testing with a real SMTP account
+
+For Google Workspace/Gmail, enable 2-step verification, create an app password
+and configure:
+
+```env
+EMAIL_TRANSPORT=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=you@gmail.com
+SMTP_PASSWORD="your-16-character-app-password" # or SMTP_PASS
+EMAIL_FROM="My Finance <you@gmail.com>"
+EMAIL_REPLY_TO=you@gmail.com
+APP_URL=http://localhost:3001
+```
+
+For realistic testing without a real inbox, run a local SMTP catcher such as
+Mailpit and point the backend at it:
+
+```env
+EMAIL_TRANSPORT=smtp
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_USER=mailpit
+SMTP_PASSWORD=mailpit
+EMAIL_FROM="My Finance <no-reply@example.com>"
+```
 
 ## Transactions
 

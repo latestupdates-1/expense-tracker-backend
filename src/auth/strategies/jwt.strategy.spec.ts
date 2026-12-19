@@ -41,8 +41,62 @@ describe('JwtStrategy', () => {
         countryCode: true,
         dateFormat: true,
         onboardingCompleted: true,
+        passwordChangedAt: true,
       },
     });
+  });
+
+  it('rejects a token issued before passwordChangedAt', async () => {
+    const changedAt = new Date('2026-12-19T12:00:00.500Z');
+    prisma.user.findUnique.mockResolvedValue({
+      ...user,
+      passwordChangedAt: changedAt,
+    });
+
+    await expect(
+      strategy.validate({
+        sub: user.id,
+        iat: Math.floor(changedAt.getTime() / 1_000) - 1,
+      }),
+    ).rejects.toMatchObject({
+      message: 'Authentication required',
+      status: 401,
+    });
+  });
+
+  it('accepts a token issued in the same whole second as passwordChangedAt', async () => {
+    const changedAt = new Date('2026-12-19T12:00:00.900Z');
+    prisma.user.findUnique.mockResolvedValue({
+      ...user,
+      passwordChangedAt: changedAt,
+    });
+
+    await expect(
+      strategy.validate({
+        sub: user.id,
+        iat: Math.floor(changedAt.getTime() / 1_000),
+      }),
+    ).resolves.toEqual(user);
+  });
+
+  it('keeps older tokens without an iat claim valid until expiry', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...user,
+      passwordChangedAt: new Date('2026-12-19T12:00:00.000Z'),
+    });
+
+    await expect(strategy.validate({ sub: user.id })).resolves.toEqual(user);
+  });
+
+  it('always strips passwordChangedAt from the authenticated user', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...user,
+      passwordChangedAt: null,
+    });
+
+    const result = await strategy.validate({ sub: user.id });
+    expect(result).toEqual(user);
+    expect(result).not.toHaveProperty('passwordChangedAt');
   });
 
   it('rejects when the user no longer exists', async () => {
