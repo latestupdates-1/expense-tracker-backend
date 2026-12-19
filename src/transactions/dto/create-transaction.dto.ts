@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { plainToInstance, Transform } from 'class-transformer';
 import {
   IsDateString,
   IsEnum,
@@ -13,9 +13,15 @@ import {
   Max,
   MaxLength,
   Validate,
+  validate,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
+import {
+  flattenValidationErrors,
+  validationExceptionFromFieldErrors,
+  type ApiFieldError,
+} from '../../common/validation/validation.config.js';
 import { TransactionType } from '../../generated/prisma/client.js';
 import { trimString } from './transformers.js';
 
@@ -133,4 +139,40 @@ export class CreateTransactionDto {
   @IsOptional()
   @IsUUID(undefined, { message: CATEGORY_ID_INVALID_MESSAGE })
   categoryId?: string | null;
+}
+
+export interface CreateTransactionValidationResult {
+  dto: CreateTransactionDto;
+  errors: ApiFieldError[];
+}
+
+/**
+ * Validates a raw transaction payload with the exact rules and validation
+ * options used by the single-create endpoint. Returns the transformed DTO and
+ * any field errors so callers can throw (single create) or collect them
+ * (bulk create) without duplicating the rules.
+ */
+export async function validateCreateTransactionInput(
+  input: unknown,
+): Promise<CreateTransactionValidationResult> {
+  const dto = plainToInstance(CreateTransactionDto, input);
+  const validationErrors = await validate(dto, {
+    whitelist: true,
+    forbidNonWhitelisted: true,
+  });
+
+  return { dto, errors: flattenValidationErrors(validationErrors) };
+}
+
+/** Validates a single-create payload and throws the standard 400 on failure. */
+export async function parseCreateTransactionInput(
+  input: unknown,
+): Promise<CreateTransactionDto> {
+  const { dto, errors } = await validateCreateTransactionInput(input);
+
+  if (errors.length > 0) {
+    throw validationExceptionFromFieldErrors(errors);
+  }
+
+  return dto;
 }

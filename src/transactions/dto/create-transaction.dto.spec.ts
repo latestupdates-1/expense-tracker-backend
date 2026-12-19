@@ -1,14 +1,17 @@
+import { BadRequestException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { TransactionType } from '../../generated/prisma/client.js';
 import {
   CATEGORY_ID_INVALID_MESSAGE,
   CreateTransactionDto,
+  parseCreateTransactionInput,
   TRANSACTION_AMOUNT_DECIMAL_MESSAGE,
   TRANSACTION_AMOUNT_MAX,
   TRANSACTION_DATE_FORMAT_MESSAGE,
   TRANSACTION_DATE_INVALID_MESSAGE,
   TRANSACTION_DESCRIPTION_MAX_LENGTH,
+  validateCreateTransactionInput,
 } from './create-transaction.dto.js';
 
 describe('CreateTransactionDto', () => {
@@ -295,6 +298,54 @@ describe('CreateTransactionDto', () => {
     expect(fields).toContainEqual({
       field: 'userId',
       message: 'property userId should not exist',
+    });
+  });
+});
+
+describe('shared create-transaction validation helpers', () => {
+  const payload = {
+    description: 'Lunch with the team',
+    amount: 25.5,
+    type: TransactionType.EXPENSE,
+    transactionDate: '2026-12-17',
+  };
+
+  it('returns the transformed DTO and field errors without throwing', async () => {
+    const { dto, errors } = await validateCreateTransactionInput({
+      ...payload,
+      description: '  Trimmed  ',
+      amount: 0,
+      userId: 'someone-else',
+    });
+
+    expect(dto).toBeInstanceOf(CreateTransactionDto);
+    expect(dto.description).toBe('Trimmed');
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        {
+          field: 'amount',
+          message: 'Amount must be greater than 0',
+        },
+        {
+          field: 'userId',
+          message: 'property userId should not exist',
+        },
+      ]),
+    );
+  });
+
+  it('throws the standard single-create 400 shape', async () => {
+    const error = await parseCreateTransactionInput({
+      ...payload,
+      amount: 0,
+    }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toEqual({
+      message: 'Validation failed',
+      errors: [
+        { field: 'amount', message: 'Amount must be greater than 0' },
+      ],
     });
   });
 });
