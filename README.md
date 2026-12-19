@@ -3,6 +3,161 @@
 NestJS + TypeScript + PostgreSQL backend for a multi-user personal expense
 management system.
 
+## Application architecture
+
+The backend is a single NestJS process with a layered HTTP pipeline. Requests
+enter through Express, pass global middleware and validation, and are handled by
+feature controllers that delegate to domain services. Prisma is the only
+database access layer, and transactional email goes through a swappable
+`EmailTransport` provider.
+
+```mermaid
+flowchart LR
+  Client["Browser client<br/>Next.js frontend"] -->|"HTTPS<br/>credentials: include"| HTTP["Express HTTP adapter"]
+
+  subgraph App["NestJS application (single process)"]
+    HTTP --> Middleware["Global middleware<br/>Helmet · CORS · trust proxy<br/>/api prefix · URI v1"]
+    Middleware --> Pipeline["Global request pipeline<br/>ValidationPipe · response envelope<br/>all-exceptions filter"]
+    Pipeline --> Controllers["Controllers<br/>Auth · Users · Onboarding<br/>Categories · Transactions<br/>Dashboard · Reports"]
+    Controllers --> Services["Domain services<br/>AuthService · feature services"]
+    Services --> Prisma["PrismaService"]
+    Services --> Email["EmailService"]
+    Services --> Limiter["AuthRateLimiter<br/>in-memory sliding window"]
+    Services --> Cleanup["AuthCleanupService<br/>startup + hourly cleanup"]
+    Email --> Transport["EmailTransport"]
+  end
+
+  Prisma --> DB[("PostgreSQL")]
+  Transport --> SMTP["SMTP / Nodemailer"]
+  Transport --> Console["Console transport<br/>non-production only"]
+
+  Services -.->|"background email retries"| Email
+```
+
+Key runtime characteristics:
+
+- **Stateless auth, stateful refresh tokens.** Access tokens are signed JWTs
+  stored in an HttpOnly cookie. Refresh tokens are random opaque values whose
+  SHA-256 hashes live in PostgreSQL, grouped into rotation families.
+- **Auth codes are hashed.** Login and password-reset codes are stored as
+  HMAC-SHA256 hashes bound to the purpose and user ID; plaintext codes exist only
+  in the outgoing email and in memory during the request.
+- **In-process background work.** Welcome, password-reset and password-changed
+  emails use bounded in-process retries. Auth cleanup runs at startup and hourly
+  with an unref'd timer. Both are per instance; a multi-instance deployment
+  needs a shared queue/scheduler if exactly-once execution matters.
+- **Rate limiting is process-local.** `AuthRateLimiter` uses an in-memory
+  sliding window, so limits apply per instance. Replace it with a shared store
+  (for example Redis) before scaling horizontally.
+- **Single source of errors and envelopes.** Successful responses are wrapped as
+  `{ success, message, data }`; failures use
+  `{ success: false, message, code?, errors?, data? }`.
+
+## Database schema
+
+PostgreSQL is managed with Prisma migrations in `prisma/migrations/`. All
+primary keys are UUIDs. User-owned rows cascade when the user is deleted.
+
+```mermaid
+erDiagram
+  users {
+    uuid id PK
+    varchar name
+    varchar email UK
+    varchar password
+    varchar currency
+    varchar countryCode
+    enum dateFormat
+    boolean onboardingCompleted
+    timestamp emailVerifiedAt
+    timestamp passwordChangedAt
+    timestamp createdAt
+    timestamp updatedAt
+  }
+
+  refresh_tokens {
+    uuid id PK
+    varchar tokenHash UK
+    uuid familyId
+    uuid userId FK
+    timestamp expiresAt
+    timestamp revokedAt
+    timestamp createdAt
+  }
+
+  auth_codes {
+    uuid id PK
+    uuid userId FK
+    enum purpose
+    varchar codeHash
+    varchar challengeHash UK
+    timestamp expiresAt
+    int attempts
+    int maxAttempts
+    int resendCount
+    timestamp lastSentAt
+    timestamp consumedAt
+    timestamp createdAt
+    varchar ipAddress
+    varchar userAgent
+  }
+
+  trusted_devices {
+    uuid id PK
+    uuid userId FK
+    varchar tokenHash UK
+    varchar label
+    timestamp createdAt
+    timestamp lastUsedAt
+    timestamp expiresAt
+  }
+
+  categories {
+    uuid id PK
+    varchar name
+    text description
+    enum type
+    uuid userId FK
+    timestamp createdAt
+    timestamp updatedAt
+  }
+
+  transactions {
+    uuid id PK
+    varchar description
+    decimal amount
+    enum type
+    date transactionDate
+    uuid userId FK
+    uuid categoryId FK
+    timestamp createdAt
+    timestamp updatedAt
+  }
+
+  users ||--o{ refresh_tokens : "owns"
+  users ||--o{ auth_codes : "owns"
+  users ||--o{ trusted_devices : "owns"
+  users ||--o{ categories : "owns"
+  users ||--o{ transactions : "owns"
+  categories ||--o{ transactions : "categorizes (id, userId, type)"
+```
+
+Relationship and constraint notes:
+
+| Relationship | Rule |
+| --- | --- |
+| `users` -> `refresh_tokens`, `auth_codes`, `trusted_devices`, `categories`, `transactions` | `ON DELETE CASCADE`; deleting a user removes all owned rows. |
+| `categories` unique keys | `(userId, name, type)` prevents duplicate category names per user/type; `(id, userId, type)` supports the composite transaction FK. |
+| `transactions` -> `categories` | Composite FK on `(categoryId, userId, type)` guarantees a transaction can only use a category owned by the same user with the same type. Deleting the category sets only `categoryId` to `NULL`; `userId` and `type` remain. |
+| `refresh_tokens` indexes | Indexed by `userId` and `familyId`; `tokenHash` is unique and stores only a SHA-256 hash. |
+| `auth_codes` indexes | Indexed by `(userId, purpose)` and `expiresAt`; `challengeHash` is unique for login challenges. |
+| `trusted_devices` indexes | Indexed by `userId` and `expiresAt`; `tokenHash` is unique and stores only a SHA-256 hash. |
+
+`TransactionType` is `INCOME | EXPENSE`, `DateFormat` is
+`DD_MM_YYYY | MM_DD_YYYY | YYYY_MM_DD`, and `AuthCodePurpose` is
+`LOGIN_OTP | PASSWORD_RESET`. Expired and consumed auth codes plus expired
+trusted devices are removed by `AuthCleanupService`.
+
 ## Setup
 
 ```bash
