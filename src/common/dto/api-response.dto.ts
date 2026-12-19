@@ -1,6 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ApiErrorItemDto {
+  @ApiPropertyOptional({
+    description:
+      'Zero-based index of the invalid item when the error belongs to an array in a bulk request',
+    example: 2,
+  })
+  index?: number;
+
   @ApiProperty({
     description: 'Field or resource the error relates to',
     example: 'email',
@@ -32,6 +39,13 @@ export class ApiErrorResponseDto {
     type: [ApiErrorItemDto],
   })
   errors?: ApiErrorItemDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Machine-readable error code when the endpoint defines one (for example NO_DATA or TOO_MANY_TRANSACTIONS)',
+    example: 'NO_DATA',
+  })
+  code?: string;
 }
 
 export class ApiSuccessResponseDto {

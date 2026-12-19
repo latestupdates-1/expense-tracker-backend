@@ -6,13 +6,27 @@ import {
   ApiSuccessResponseDto,
 } from '../dto/api-response.dto.js';
 
-export type ApiErrorStatus = 400 | 401 | 403 | 404 | 409 | 500;
+export type ApiErrorStatus =
+  | 400
+  | 401
+  | 403
+  | 404
+  | 409
+  | 422
+  | 429
+  | 500;
 
 interface ApiErrorExample {
   description: string;
   message: string;
-  errors?: Array<{ field: string; message: string }>;
+  errors?: Array<{ index?: number; field: string; message: string }>;
+  code?: string;
 }
+
+export type ApiErrorExampleOverride = Partial<ApiErrorExample>;
+export type ApiStandardErrorOverrides = Partial<
+  Record<ApiErrorStatus, ApiErrorExampleOverride>
+>;
 
 export const API_ERROR_EXAMPLES: Record<ApiErrorStatus, ApiErrorExample> = {
   400: {
@@ -41,6 +55,16 @@ export const API_ERROR_EXAMPLES: Record<ApiErrorStatus, ApiErrorExample> = {
     description: 'Resource conflicts with existing data',
     message: 'Resource already exists',
   },
+  422: {
+    description: 'The request is valid but cannot be processed',
+    message: 'Unprocessable request',
+    code: 'UNPROCESSABLE_REQUEST',
+  },
+  429: {
+    description: 'Too many requests',
+    message: 'Too many requests',
+    code: 'TOO_MANY_REQUESTS',
+  },
   500: {
     description: 'Unexpected server error',
     message: 'Internal server error',
@@ -54,6 +78,8 @@ export interface ApiSuccessResponseOptions {
   /** Concrete DTO for the `data` payload. Omit when the payload is not typed yet. */
   type?: Type<unknown>;
   isArray?: boolean;
+  /** Example value for the `data` payload (documentation only). */
+  example?: unknown;
 }
 
 export function ApiSuccessResponse(options: ApiSuccessResponseOptions = {}) {
@@ -94,7 +120,7 @@ export function ApiSuccessResponse(options: ApiSuccessResponseOptions = {}) {
           example: {
             success: true,
             message,
-            data: isArray ? [] : {},
+            data: options.example ?? (isArray ? [] : {}),
           },
         },
       },
@@ -113,12 +139,32 @@ export function ApiNoContent(
 /**
  * Documents one or more standard error responses using the shared error envelope.
  * Example: `@ApiStandardErrors(400, 401, 404, 500)`.
+ *
+ * An optional overrides object can customize the description, message or
+ * validation errors example for a specific route without changing the shared
+ * defaults:
+ * `@ApiStandardErrors(400, 404, { 404: { message: 'Transaction not found' } })`.
  */
-export function ApiStandardErrors(...statuses: ApiErrorStatus[]) {
+export function ApiStandardErrors(
+  ...args: Array<ApiErrorStatus | ApiStandardErrorOverrides>
+) {
+  const overrides = args.find(
+    (arg): arg is ApiStandardErrorOverrides =>
+      typeof arg === 'object' && arg !== null,
+  );
+  const statuses = args.filter(
+    (arg): arg is ApiErrorStatus => typeof arg === 'number',
+  );
+
   return applyDecorators(
     ApiExtraModels(ApiErrorResponseDto, ApiErrorItemDto),
     ...statuses.map((status) => {
-      const { description, message, errors } = API_ERROR_EXAMPLES[status];
+      const base = API_ERROR_EXAMPLES[status];
+      const override = overrides?.[status];
+      const description = override?.description ?? base.description;
+      const message = override?.message ?? base.message;
+      const errors = override?.errors ?? base.errors;
+      const code = override?.code ?? base.code;
 
       return ApiResponse({
         status,
@@ -130,6 +176,7 @@ export function ApiStandardErrors(...statuses: ApiErrorStatus[]) {
               success: false,
               message,
               ...(errors ? { errors } : {}),
+              ...(code ? { code } : {}),
             },
           },
         },

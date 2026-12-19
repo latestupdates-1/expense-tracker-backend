@@ -25,6 +25,19 @@ describe('validateEnvironment', () => {
     });
   });
 
+  it('accepts an optional JWT_REFRESH_EXPIRES_IN duration', () => {
+    expect(
+      validateEnvironment({
+        ...valid,
+        JWT_REFRESH_EXPIRES_IN: '30d',
+      }),
+    ).toMatchObject({ JWT_REFRESH_EXPIRES_IN: '30d' });
+
+    expect(() =>
+      validateEnvironment({ ...valid, JWT_REFRESH_EXPIRES_IN: 'never' }),
+    ).toThrow(/JWT_REFRESH_EXPIRES_IN/);
+  });
+
   it('accepts comma-separated frontend origins', () => {
     expect(
       validateEnvironment({
@@ -104,5 +117,45 @@ describe('validateEnvironment', () => {
     expect(() =>
       validateEnvironment({ ...valid, SWAGGER_ENABLED: 'yes' }),
     ).toThrow(/SWAGGER_ENABLED/);
+  });
+
+  it('accepts and validates report export settings', () => {
+    expect(
+      validateEnvironment({
+        ...valid,
+        REPORT_DEFAULT_CURRENCY: 'EUR',
+        REPORT_PDF_MAX_TRANSACTIONS: '250',
+        REPORT_CSV_MAX_TRANSACTIONS: '50000',
+      }),
+    ).toMatchObject({
+      REPORT_DEFAULT_CURRENCY: 'EUR',
+      REPORT_PDF_MAX_TRANSACTIONS: '250',
+      REPORT_CSV_MAX_TRANSACTIONS: '50000',
+    });
+
+    expect(() =>
+      validateEnvironment({
+        ...valid,
+        REPORT_DEFAULT_CURRENCY: 'usd',
+      }),
+    ).toThrow(/REPORT_DEFAULT_CURRENCY/);
+    expect(() =>
+      validateEnvironment({
+        ...valid,
+        REPORT_DEFAULT_CURRENCY: 'ZZZ',
+      }),
+    ).toThrow(/REPORT_DEFAULT_CURRENCY/);
+    expect(() =>
+      validateEnvironment({
+        ...valid,
+        REPORT_PDF_MAX_TRANSACTIONS: '0',
+      }),
+    ).toThrow(/REPORT_PDF_MAX_TRANSACTIONS/);
+    expect(() =>
+      validateEnvironment({
+        ...valid,
+        REPORT_CSV_MAX_TRANSACTIONS: '-1',
+      }),
+    ).toThrow(/REPORT_CSV_MAX_TRANSACTIONS/);
   });
 });

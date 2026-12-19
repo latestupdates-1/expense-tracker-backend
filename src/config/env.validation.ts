@@ -8,6 +8,7 @@ import {
   MinLength,
   validateSync,
 } from 'class-validator';
+import { IsSupportedCurrency } from '../users/dto/preference-validators.js';
 import { DURATION_PATTERN } from './duration.js';
 
 export class EnvironmentVariables {
@@ -47,10 +48,46 @@ export class EnvironmentVariables {
   JWT_EXPIRES_IN: string;
 
   @IsOptional()
+  @IsString({ message: 'JWT_REFRESH_EXPIRES_IN must be a string' })
+  @Matches(DURATION_PATTERN, {
+    message:
+      'JWT_REFRESH_EXPIRES_IN must be a positive duration such as 1d, 7d or 30d',
+  })
+  JWT_REFRESH_EXPIRES_IN?: string;
+
+  @IsOptional()
   @Matches(/^(true|false)$/i, {
     message: 'SWAGGER_ENABLED must be true or false',
   })
   SWAGGER_ENABLED?: string;
+
+  @IsOptional()
+  @Matches(/^[A-Z]{3}$/, {
+    message:
+      'REPORT_DEFAULT_CURRENCY must be a 3-letter uppercase ISO 4217 currency code',
+  })
+  @IsSupportedCurrency({
+    message: 'REPORT_DEFAULT_CURRENCY must be a valid ISO 4217 currency code',
+  })
+  REPORT_DEFAULT_CURRENCY?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'REPORT_PDF_MAX_TRANSACTIONS must be a positive integer',
+  })
+  REPORT_PDF_MAX_TRANSACTIONS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'REPORT_CSV_MAX_TRANSACTIONS must be a positive integer',
+  })
+  REPORT_CSV_MAX_TRANSACTIONS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, {
+    message: 'BULK_TRANSACTIONS_MAX must be a positive integer',
+  })
+  BULK_TRANSACTIONS_MAX?: string;
 }
 
 /**
